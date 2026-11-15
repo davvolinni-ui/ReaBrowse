@@ -1,5 +1,5 @@
 -- @description ReaBrowse
--- @version 1.0.0-rc11
+-- @version 1.0.0-rc12
 -- @author davvolinni-ui
 -- @links
 --   Support https://forum.cockos.com/showthread.php?p=2958956#post2958956
@@ -9,12 +9,8 @@
 --   Requires Windows x64, REAPER 7.0 or newer, ReaImGui 0.9 or newer,
 --   and the SWS Extension for full arrange-view drag-and-drop support.
 -- @changelog
---   Mirrored native REAPER FX folders, categories, and vendor assignments.
---   Reloaded native organization through manual Refresh, with no background polling.
---   Preserved native plugin labels and removed favorites-first FX sorting.
---   Restored the last selected Media, FX, or Actions tab at startup.
---   Added a collapsible, resizable FX Favorites panel with saved preferences.
---   Fixed Random browsing to stay within the selected library folder.
+--   Added GUI scaling from 75% to 150% in 5-point increments under Settings > Appearance.
+--   Scale changes apply immediately and are saved between launches.
 -- @metapackage
 -- @provides
 --   [win64 main] .
@@ -754,6 +750,8 @@ local state = {
     font_built_size = nil,
     font_name_input = nil,
     pending_font_size = nil,
+    gui_scale_percent = 100,
+    pending_gui_scale_percent = nil,
 
     key_sync = {
         enabled = false,
@@ -3861,7 +3859,7 @@ local function ClearReaBrowseSettings()
         "theme_panel_bg", "theme_text", "theme_selected_text", "theme_accent",
         "theme_header_icon", "theme_border", "theme_folder_text",
         "theme_midi_note", "theme_preview_bg", "theme_preview_grid",
-        "theme_font_name", "theme_font_size", "key_sync_enabled",
+        "theme_font_name", "theme_font_size", "gui_scale_percent", "key_sync_enabled",
         "key_sync_target_pc", "FXFavoriteFolders", "FXFavorites", "FXUsage",
         "FXTypeFilter", "FXViewMode", "FXSortMode", "FXFormatFilters",
         "ActionFavoriteFolders", "ActionFavorites", "ActionUsage",
@@ -10715,7 +10713,7 @@ function DrawRootLibraryRemovalConfirmation()
     imgui.Spacing(ctx)
     local blocked = RootLibraryActionsBlocked()
     if blocked and imgui.BeginDisabled then imgui.BeginDisabled(ctx, true) end
-    if imgui.Button(ctx, "Remove Folder", 130, 0) and path then
+    if imgui.Button(ctx, "Remove Folder", GUIPixels(130), 0) and path then
         if RemoveRootLibraryFolder(path) then
             state.pending_root_removal = nil
             imgui.CloseCurrentPopup(ctx)
@@ -10723,7 +10721,7 @@ function DrawRootLibraryRemovalConfirmation()
     end
     if blocked and imgui.EndDisabled then imgui.EndDisabled(ctx) end
     imgui.SameLine(ctx)
-    if imgui.Button(ctx, "Cancel", 90, 0) then
+    if imgui.Button(ctx, "Cancel", GUIPixels(90), 0) then
         state.pending_root_removal = nil
         imgui.CloseCurrentPopup(ctx)
     end
@@ -12422,16 +12420,16 @@ function DrawFavoriteFolderDialog()
     if visible then
         imgui.Text(ctx, state.favorite_folder_parent_id and "Create a nested Favorites folder" or "Create a Favorites folder")
         imgui.Spacing(ctx)
-        imgui.SetNextItemWidth(ctx, 300)
+        imgui.SetNextItemWidth(ctx, GUIPixels(300))
         local changed, name = imgui.InputTextWithHint(ctx, "##favorite_folder_name", "Folder name", state.favorite_folder_name)
         if changed then state.favorite_folder_name = name end
         imgui.Spacing(ctx)
-        if imgui.Button(ctx, "Create", 90, 0) and state.favorite_folder_name:match("%S") then
+        if imgui.Button(ctx, "Create", GUIPixels(90), 0) and state.favorite_folder_name:match("%S") then
             CreateFavoriteCollection(state.favorite_folder_name, state.favorite_folder_parent_id)
             state.show_favorite_folder_dialog = false
         end
         imgui.SameLine(ctx)
-        if imgui.Button(ctx, "Cancel", 90, 0) then state.show_favorite_folder_dialog = false end
+        if imgui.Button(ctx, "Cancel", GUIPixels(90), 0) then state.show_favorite_folder_dialog = false end
         imgui.End(ctx)
     end
     if not open then state.show_favorite_folder_dialog = false end
@@ -12586,6 +12584,10 @@ function SaveSettings()
 end
 
 function LoadSettings()
+    local gui_scale = tonumber(r.GetExtState(EXT_SECTION, "gui_scale_percent"))
+    if gui_scale and gui_scale >= 75 and gui_scale <= 150 and gui_scale % 5 == 0 then
+        state.gui_scale_percent = gui_scale
+    end
     local saved_tab = r.GetExtState(EXT_SECTION, "active_main_tab")
     if saved_tab == "media" or saved_tab == "fx" or saved_tab == "actions" then
         state.active_main_tab = saved_tab
@@ -12997,6 +12999,10 @@ function ResolveREAPERThemePalette()
     return cached
 end
 
+function GUIPixels(size)
+    return size * (state.gui_scale_percent / 100)
+end
+
 function PushREAPERTheme()
     state._theme_push_count = 0
     local function PushCol(col, val)
@@ -13051,15 +13057,29 @@ function PushREAPERTheme()
         end
         if ok then state._theme_var_count = state._theme_var_count + 1 end
     end
-    PushVar(imgui.StyleVar_WindowRounding, 4)
-    PushVar(STYLE_POPUP_ROUNDING, 6)
+    PushVar(imgui.StyleVar_WindowRounding, GUIPixels(4))
+    PushVar(STYLE_POPUP_ROUNDING, GUIPixels(6))
     PushVar(STYLE_POPUP_BORDER_SIZE, 1)
-    PushVar(imgui.StyleVar_ChildRounding, 4)
-    PushVar(imgui.StyleVar_FrameRounding, 5)
+    PushVar(imgui.StyleVar_ChildRounding, GUIPixels(4))
+    PushVar(imgui.StyleVar_FrameRounding, GUIPixels(5))
     PushVar(imgui.StyleVar_FrameBorderSize, 1)
-    PushVar(imgui.StyleVar_FramePadding, 5, 3)
-    PushVar(imgui.StyleVar_ItemSpacing, 5, 4)
-    PushVar(imgui.StyleVar_WindowPadding, 4, 3)
+    PushVar(imgui.StyleVar_FramePadding, GUIPixels(5), GUIPixels(3))
+    PushVar(imgui.StyleVar_ItemSpacing, GUIPixels(5), GUIPixels(4))
+    PushVar(imgui.StyleVar_WindowPadding, GUIPixels(4), GUIPixels(3))
+    if state.gui_scale_percent ~= 100 then
+        local inner_x, inner_y = imgui.GetStyleVar(ctx, imgui.StyleVar_ItemInnerSpacing)
+        PushVar(imgui.StyleVar_ItemInnerSpacing, GUIPixels(inner_x), GUIPixels(inner_y))
+        local cell_x, cell_y = imgui.GetStyleVar(ctx, imgui.StyleVar_CellPadding)
+        PushVar(imgui.StyleVar_CellPadding, GUIPixels(cell_x), GUIPixels(cell_y))
+        for _, var in ipairs({
+            imgui.StyleVar_IndentSpacing, imgui.StyleVar_ScrollbarSize,
+            imgui.StyleVar_ScrollbarRounding, imgui.StyleVar_GrabMinSize,
+            imgui.StyleVar_GrabRounding,
+        }) do
+            local value = imgui.GetStyleVar(ctx, var)
+            PushVar(var, GUIPixels(value))
+        end
+    end
 end
 
 function PopREAPERTheme()
@@ -13071,10 +13091,15 @@ end
 -- FONT MANAGEMENT
 -- ============================================================
 function RebuildFont()
-    local ok, new_font = pcall(imgui.CreateFont, state.theme.font_name, state.theme.font_size)
+    local function ScaledFontSize(size)
+        return math.floor(GUIPixels(size) + 0.5)
+    end
+    local font_size = ScaledFontSize(state.theme.font_size)
+    state.font_built_scale_percent = state.gui_scale_percent
+    local ok, new_font = pcall(imgui.CreateFont, state.theme.font_name, font_size)
     local built_name = state.theme.font_name
     if not ok or not new_font then
-        ok, new_font = pcall(imgui.CreateFont, "sans-serif", state.theme.font_size)
+        ok, new_font = pcall(imgui.CreateFont, "sans-serif", font_size)
         built_name = "sans-serif"
     end
     -- If neither requested nor generic font can be created, leave state.font
@@ -13088,7 +13113,7 @@ function RebuildFont()
 
     local attach_ok = pcall(imgui.Attach, ctx, new_font)
     if not attach_ok and built_name ~= "sans-serif" then
-        ok, new_font = pcall(imgui.CreateFont, "sans-serif", state.theme.font_size)
+        ok, new_font = pcall(imgui.CreateFont, "sans-serif", font_size)
         built_name = "sans-serif"
         attach_ok = ok and new_font and pcall(imgui.Attach, ctx, new_font)
     end
@@ -13107,14 +13132,14 @@ function RebuildFont()
     state.font_built_size = state.theme.font_size
 
     if old_font then pcall(imgui.Detach, ctx, old_font) end
-    local star_ok, star_font = pcall(imgui.CreateFont, "sans-serif", state.theme.font_size + 7)
+    local star_ok, star_font = pcall(imgui.CreateFont, "sans-serif", ScaledFontSize(state.theme.font_size + 7))
     if star_ok and star_font and pcall(imgui.Attach, ctx, star_font) then
         state.star_font = star_font
     else
         state.star_font = nil
     end
     local favorite_ok, favorite_font =
-        pcall(imgui.CreateFont, "sans-serif", state.theme.font_size + 12)
+        pcall(imgui.CreateFont, "sans-serif", ScaledFontSize(state.theme.font_size + 12))
     if favorite_ok and favorite_font
         and pcall(imgui.Attach, ctx, favorite_font) then
         state.favorite_font = favorite_font
@@ -13126,14 +13151,28 @@ function RebuildFont()
 end
 
 function EnsureFontUpToDate()
-    if state.theme.font_name ~= state.font_built_name or state.theme.font_size ~= state.font_built_size then
+    if state.theme.font_name ~= state.font_built_name
+        or state.theme.font_size ~= state.font_built_size
+        or state.gui_scale_percent ~= state.font_built_scale_percent then
         RebuildFont()
     end
 end
 
-function FlushPendingFontSize()
+function FlushPendingAppearanceChanges()
+    local scale = state.pending_gui_scale_percent
     local requested = state.pending_font_size
-    if requested == nil or imgui.IsMouseDown(ctx, 0) then return end
+    if (scale == nil and requested == nil) or imgui.IsMouseDown(ctx, 0) then return end
+    if scale then
+        state.pending_gui_scale_percent = nil
+        if scale ~= state.gui_scale_percent then
+            state.gui_scale_percent = scale
+            state.preview_footer_height = nil
+            state.preview_piano_height = nil
+            state.playback_row_width = nil
+            r.SetExtState(EXT_SECTION, "gui_scale_percent", tostring(scale), true)
+        end
+    end
+    if requested == nil then return end
     state.pending_font_size = nil
     requested = math.max(10, math.min(28, math.floor(requested + 0.5)))
     if requested == state.theme.font_size then return end
@@ -19261,7 +19300,7 @@ function ImportREAPERTheme(mode)
 end
 
 function DrawThemeSwatch(id, color, tooltip, active)
-    local width, height = 38, 23
+    local width, height = GUIPixels(38), GUIPixels(23)
     local x, y = imgui.GetCursorScreenPos(ctx)
     -- Use the same native Button capture path as the hardened browser
     -- controls. InvisibleButton could leave the host's shared mouse capture
@@ -19290,7 +19329,7 @@ function DrawThemeColorRow(key, label)
     local row_x = imgui.GetCursorPosX(ctx)
     imgui.Text(ctx, label)
     imgui.SameLine(ctx)
-    imgui.SetCursorPosX(ctx, row_x + 172)
+    imgui.SetCursorPosX(ctx, row_x + GUIPixels(172))
     if DrawThemeSwatch("##active_" .. key, c[key], "Edit " .. label, true) then
         imgui.OpenPopup(ctx, "Edit " .. label .. "##" .. key)
     end
@@ -19303,7 +19342,7 @@ function DrawThemeColorRow(key, label)
     for index, choice in ipairs(state.theme.suggestions[key] or {}) do
         imgui.SameLine(ctx)
         if index == 1 then
-            imgui.SetCursorPosX(ctx, row_x + 238)
+            imgui.SetCursorPosX(ctx, row_x + GUIPixels(238))
         end
         if DrawThemeSwatch(
             "##choice_" .. key .. "_" .. index,
@@ -19417,7 +19456,7 @@ function DrawSettingsPopup()
         end
         local _, settings_available_height = imgui.GetContentRegionAvail(ctx)
         local settings_body_height = math.max(
-            260, settings_available_height - 58)
+            260, settings_available_height - GUIPixels(58))
         if imgui.BeginTabBar(ctx, "##settings_tabs") then
             if imgui.BeginTabItem(ctx, "Playback") then
                 if imgui.BeginChild(
@@ -19572,7 +19611,7 @@ function DrawSettingsPopup()
                 or state.library_scan.phase == "finalize_db" then
                 imgui.TextDisabled(ctx,
                     "This database operation cannot be interrupted.")
-            elseif imgui.Button(ctx, "Cancel", 90, 0) then
+            elseif imgui.Button(ctx, "Cancel", GUIPixels(90), 0) then
                 CancelLibraryScan()
             end
         else
@@ -19580,7 +19619,7 @@ function DrawSettingsPopup()
             if update_blocked and imgui.BeginDisabled then
                 imgui.BeginDisabled(ctx, true)
             end
-            if imgui.Button(ctx, "Update all folders", 150, 0)
+            if imgui.Button(ctx, "Update all folders", GUIPixels(150), 0)
                 and not update_blocked then
                 StartLibraryScan()
             end
@@ -19605,8 +19644,8 @@ function DrawSettingsPopup()
                 for index, root_path in ipairs(state.root_folders) do
                     local row_x = imgui.GetCursorPosX(ctx)
                     local row_width = select(1, imgui.GetContentRegionAvail(ctx))
-                    local button_gap = 8
-                    local buttons_width = 90 + button_gap + 90
+                    local button_gap = GUIPixels(8)
+                    local buttons_width = GUIPixels(180) + button_gap
                     local label_width = math.max(120,
                         row_width - buttons_width - 16)
                     local shown_path = root_path
@@ -19633,13 +19672,13 @@ function DrawSettingsPopup()
                     end
                     if imgui.Button(
                         ctx, "Update##settings_root_update_" .. tostring(index),
-                        90, 0) then
+                        GUIPixels(90), 0) then
                         StartLibraryScan(root_path)
                     end
                     imgui.SameLine(ctx)
                     if imgui.Button(
                         ctx, "Remove##settings_root_remove_" .. tostring(index),
-                        90, 0) then
+                        GUIPixels(90), 0) then
                         RequestRootLibraryRemoval(root_path)
                     end
                     if root_actions_blocked and imgui.EndDisabled then
@@ -19653,7 +19692,7 @@ function DrawSettingsPopup()
         imgui.Text(ctx, "Scan speed")
         imgui.SameLine(ctx)
         local scan_profile = GetLibraryScanSpeedProfile()
-        imgui.SetNextItemWidth(ctx, 220)
+        imgui.SetNextItemWidth(ctx, GUIPixels(220))
         if imgui.BeginCombo(ctx, "##library_scan_speed", scan_profile.label) then
             for _, speed_key in ipairs({"gentle", "balanced", "fast", "maximum", "turbo"}) do
                 local option = LIBRARY_SCAN_SPEEDS[speed_key]
@@ -19679,7 +19718,7 @@ function DrawSettingsPopup()
         imgui.Text(ctx, "Maintenance")
         imgui.TextDisabled(ctx,
             "Compact reclaims unused space. Delete and reset never touch source media.")
-        if imgui.Button(ctx, "Delete Database...", 160, 0) then
+        if imgui.Button(ctx, "Delete Database...", GUIPixels(160), 0) then
             imgui.OpenPopup(ctx, "Delete Library Database?")
         end
         if imgui.IsItemHovered(ctx) then
@@ -19690,7 +19729,7 @@ function DrawSettingsPopup()
         if status_belongs_to_maintenance then
             imgui.TextDisabled(ctx, database_status)
         end
-        if imgui.Button(ctx, "Factory Reset...", 160, 0) then
+        if imgui.Button(ctx, "Factory Reset...", GUIPixels(160), 0) then
             imgui.OpenPopup(ctx, "Factory Reset ReaBrowse?")
         end
         if imgui.IsItemHovered(ctx) then
@@ -19698,7 +19737,7 @@ function DrawSettingsPopup()
                 "Removes ReaBrowse's database, Favorites, user tags, and settings.\n"
                 .. "Your audio and MIDI files are never touched.")
         end
-        if imgui.Button(ctx, "Open Data Location", 160, 0) then
+        if imgui.Button(ctx, "Open Data Location", GUIPixels(160), 0) then
             if not OpenReaBrowseDataLocation() then
                 state.database.status = "Could not open the ReaBrowse data location."
             end
@@ -19708,7 +19747,7 @@ function DrawSettingsPopup()
                 "Opens the folder containing ReaBrowse's database, Favorites, "
                     .. "and cache files.")
         end
-        if imgui.Button(ctx, "View EULA", 160, 0) then
+        if imgui.Button(ctx, "View EULA", GUIPixels(160), 0) then
             if not OpenEULAFile() then
                 state.database.status = "Could not open EULA.md."
             end
@@ -19716,7 +19755,7 @@ function DrawSettingsPopup()
         if imgui.IsItemHovered(ctx) then
             imgui.SetTooltip(ctx, "Opens the ReaBrowse End User License Agreement.")
         end
-        if imgui.Button(ctx, "Compact Database...", 160, 0) then
+        if imgui.Button(ctx, "Compact Database...", GUIPixels(160), 0) then
             imgui.OpenPopup(ctx, "Compact ReaBrowse Database?")
         end
         if imgui.IsItemHovered(ctx) then
@@ -19728,13 +19767,13 @@ function DrawSettingsPopup()
             imgui.Text(ctx, "Reclaim unused database space?")
             imgui.TextDisabled(ctx,
                 "This may take a while. Source media is never touched.")
-            if imgui.Button(ctx, "Compact", 110, 0) then
+            if imgui.Button(ctx, "Compact", GUIPixels(110), 0) then
                 if CompactCanonicalLibraryDatabase() then
                     imgui.CloseCurrentPopup(ctx)
                 end
             end
             imgui.SameLine(ctx)
-            if imgui.Button(ctx, "Cancel", 90, 0) then
+            if imgui.Button(ctx, "Cancel", GUIPixels(90), 0) then
                 imgui.CloseCurrentPopup(ctx)
             end
             imgui.EndPopup(ctx)
@@ -19745,12 +19784,12 @@ function DrawSettingsPopup()
                 "Clears configured folders and generated library data; keeps Favorites"
                     .. " and user tags.\nSource media is untouched."
                     .. " An empty database is rebuilt automatically.")
-            if imgui.Button(ctx, "Delete Database", 140, 0) then
+            if imgui.Button(ctx, "Delete Database", GUIPixels(140), 0) then
                 DeleteCanonicalLibraryDatabase()
                 imgui.CloseCurrentPopup(ctx)
             end
             imgui.SameLine(ctx)
-            if imgui.Button(ctx, "Cancel", 90, 0) then
+            if imgui.Button(ctx, "Cancel", GUIPixels(90), 0) then
                 imgui.CloseCurrentPopup(ctx)
             end
             imgui.EndPopup(ctx)
@@ -19760,12 +19799,12 @@ function DrawSettingsPopup()
             imgui.TextDisabled(ctx,
                 "This removes the database, Favorites, user tags, and settings.\n"
                     .. "It never deletes source media. Restart for a new-install state.")
-            if imgui.Button(ctx, "Factory Reset", 140, 0) then
+            if imgui.Button(ctx, "Factory Reset", GUIPixels(140), 0) then
                 DeleteCanonicalLibraryDatabase(true)
                 imgui.CloseCurrentPopup(ctx)
             end
             imgui.SameLine(ctx)
-            if imgui.Button(ctx, "Cancel", 90, 0) then
+            if imgui.Button(ctx, "Cancel", GUIPixels(90), 0) then
                 imgui.CloseCurrentPopup(ctx)
             end
             imgui.EndPopup(ctx)
@@ -19809,12 +19848,23 @@ function DrawSettingsPopup()
                 if imgui.BeginChild(
                     ctx, "##settings_appearance", 0,
                     settings_body_height, 0, FLG_NO_NAV_INPUTS) then
+        local gui_scale = state.pending_gui_scale_percent or state.gui_scale_percent
+        imgui.SetNextItemWidth(ctx, GUIPixels(110))
+        if imgui.BeginCombo(ctx, "GUI scale", string.format("%d%%", gui_scale)) then
+            for scale = 75, 150, 5 do
+                if imgui.Selectable(ctx, string.format("%d%%", scale), scale == gui_scale) then
+                    state.pending_gui_scale_percent = scale
+                end
+            end
+            imgui.EndCombo(ctx)
+        end
+
         imgui.Spacing(ctx)
         imgui.Text(ctx, "Media Tags")
         imgui.Separator(ctx)
         imgui.Text(ctx, "Tag order")
         imgui.SameLine(ctx)
-        imgui.SetNextItemWidth(ctx, 150)
+        imgui.SetNextItemWidth(ctx, GUIPixels(150))
         local tag_sort_label = state.tag_sort_mode == "az"
             and "A-Z" or "Most used"
         if imgui.BeginCombo(ctx, "##media_tag_sort", tag_sort_label) then
@@ -19858,11 +19908,11 @@ function DrawSettingsPopup()
             if #(state.theme.suggestions[key] or {}) > 0 then has_alternatives = true break end
         end
         local header_x = imgui.GetCursorPosX(ctx)
-        imgui.SetCursorPosX(ctx, header_x + 172)
+        imgui.SetCursorPosX(ctx, header_x + GUIPixels(172))
         imgui.TextDisabled(ctx, "Active")
         if has_alternatives then
             imgui.SameLine(ctx)
-            imgui.SetCursorPosX(ctx, header_x + 238)
+            imgui.SetCursorPosX(ctx, header_x + GUIPixels(238))
             imgui.TextDisabled(ctx, "Alternate")
         end
         imgui.Separator(ctx)
@@ -19883,7 +19933,7 @@ function DrawSettingsPopup()
         imgui.Text(ctx, "Font")
         imgui.Separator(ctx)
 
-        imgui.SetNextItemWidth(ctx, 220)
+        imgui.SetNextItemWidth(ctx, GUIPixels(220))
         if state.font_name_input == nil then
             state.font_name_input = state.theme.font_name
         end
@@ -19914,11 +19964,11 @@ function DrawSettingsPopup()
         local displayed_font_size = state.pending_font_size
             or state.theme.font_size
         local requested_font_size
-        if imgui.Button(ctx, "-##font_size_down", 30, 0) then
+        if imgui.Button(ctx, "-##font_size_down", GUIPixels(30), 0) then
             requested_font_size = displayed_font_size - 1
         end
         imgui.SameLine(ctx)
-        imgui.SetNextItemWidth(ctx, 78)
+        imgui.SetNextItemWidth(ctx, GUIPixels(78))
         if imgui.BeginCombo(ctx, "##font_size_combo",
             string.format("%d px", displayed_font_size)) then
             for size = 10, 28 do
@@ -19933,7 +19983,7 @@ function DrawSettingsPopup()
             imgui.SetTooltip(ctx, "Choose an exact text size")
         end
         imgui.SameLine(ctx)
-        if imgui.Button(ctx, "+##font_size_up", 30, 0) then
+        if imgui.Button(ctx, "+##font_size_up", GUIPixels(30), 0) then
             requested_font_size = displayed_font_size + 1
         end
         imgui.SameLine(ctx)
@@ -19996,7 +20046,7 @@ function DrawSettingsPopup()
         end
 
         imgui.Spacing(ctx)
-        if imgui.Button(ctx, "Close", 100, 0) then
+        if imgui.Button(ctx, "Close", GUIPixels(100), 0) then
             state.show_settings = false
         end
     end
@@ -20053,7 +20103,7 @@ function DrawTopBar()
         imgui.BeginDisabled(ctx, true)
         add_disabled_scope = true
     end
-    local add_folder_pressed = imgui.Button(ctx, "+##add_library_folder", 28, 0)
+    local add_folder_pressed = imgui.Button(ctx, "+##add_library_folder", GUIPixels(28), 0)
     if add_disabled_scope then imgui.EndDisabled(ctx) end
     if add_folder_pressed and not add_blocked then
         local path, dialog_available = BrowseForRootFolder()
@@ -20110,7 +20160,7 @@ function DrawTopBar()
 
     imgui.SameLine(ctx)
     -- Search expands while reserving only the Favorites heart.
-    imgui.SetNextItemWidth(ctx, -50)
+    imgui.SetNextItemWidth(ctx, GUIPixels(-50))
     local scope_name = state.selected_folder_scope and GetFileName(state.selected_folder_scope) or "All Folders"
     if imgui.SetNextItemAllowOverlap then
         imgui.SetNextItemAllowOverlap(ctx)
@@ -20142,7 +20192,7 @@ function DrawTopBar()
     imgui.SameLine(ctx)
     imgui.SameLine(ctx)
     local heart_cursor_x = select(1, imgui.GetCursorScreenPos(ctx))
-    local heart_height = 36
+    local heart_height = GUIPixels(36)
     imgui.SetCursorScreenPos(
         ctx, heart_cursor_x,
         (search_min_y + search_max_y - heart_height) * 0.5)
@@ -20151,7 +20201,7 @@ function DrawTopBar()
     elseif state.star_font then
         imgui.PushFont(ctx, state.star_font)
     end
-    imgui.InvisibleButton(ctx, "##favorites_view_toggle", 42, heart_height)
+    imgui.InvisibleButton(ctx, "##favorites_view_toggle", GUIPixels(42), heart_height)
     local icon_x, icon_y = imgui.GetItemRectMin(ctx)
     local icon_max_x, icon_max_y = imgui.GetItemRectMax(ctx)
     local icon_draw_list = imgui.GetWindowDrawList(ctx)
@@ -20428,6 +20478,7 @@ local function GetMediaTagLayoutRows(tags, available_width)
     local width_key = math.max(1, math.floor(available_width or 1))
     local font_key = tostring(state.font_built_name or "") .. "|"
         .. tostring(state.font_built_size or state.theme.font_size)
+        .. "|" .. tostring(state.gui_scale_percent)
     if bar.layout_source == tags
         and bar.layout_count == #tags
         and bar.layout_width == width_key
@@ -20448,7 +20499,7 @@ local function GetMediaTagLayoutRows(tags, available_width)
         if tag._media_button_font_key ~= font_key then
             tag._media_button_font_key = font_key
             tag._media_button_width =
-                select(1, imgui.CalcTextSize(ctx, display_name)) + 10
+                select(1, imgui.CalcTextSize(ctx, display_name)) + GUIPixels(10)
         end
         if not tag._media_button_label or tag._media_button_display ~= display_name then
             tag._media_button_display = display_name
@@ -20461,7 +20512,7 @@ local function GetMediaTagLayoutRows(tags, available_width)
             row_start = index
             used = 0
         end
-        used = used + button_width + (used > 0 and 3 or 0)
+        used = used + button_width + (used > 0 and GUIPixels(3) or 0)
     end
     if #tags > 0 then
         rows[#rows + 1] = {first = row_start, last = #tags}
@@ -20535,7 +20586,7 @@ function DrawMediaPanelDivider(id, value, minimum, maximum, direction, setting, 
     imgui.PushStyleColor(ctx, imgui.Col_ButtonHovered, (accent & 0xFFFFFF00) | 0x60)
     imgui.PushStyleColor(ctx, imgui.Col_ButtonActive, (accent & 0xFFFFFF00) | 0x90)
     imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, 0, 0)
-    imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, 0, 1)
+    imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, 0, GUIPixels(1))
     imgui.Button(ctx, id, width, 5)
     imgui.PopStyleVar(ctx, 2)
     imgui.PopStyleColor(ctx, 3)
@@ -20587,7 +20638,7 @@ function DrawMediaTagBar()
         or state.theme.colors.accent
     local normal_text = state.resolved_theme and state.resolved_theme.text
         or state.theme.colors.text
-    local icon_size = 26
+    local icon_size = GUIPixels(26)
 
     imgui.PushStyleColor(ctx, imgui.Col_Text, 0x00000000)
     imgui.PushStyleColor(ctx, imgui.Col_Button, 0x00000000)
@@ -20744,7 +20795,7 @@ function DrawMediaTagBar()
     end
 
     imgui.SameLine(ctx)
-    imgui.SetNextItemWidth(ctx, 56)
+    imgui.SetNextItemWidth(ctx, GUIPixels(56))
     local key_pc = database_mode
         and (canonical.key_pc or -1) or (state.media_filters.key_pc or -1)
     if imgui.BeginCombo(ctx, "##media_key_filter",
@@ -20895,7 +20946,7 @@ function DrawMediaTagBar()
     if quick_available > quick_width then
         imgui.SetCursorPosX(ctx, quick_start + quick_available - quick_width)
     end
-    imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, 4, 4)
+    imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, GUIPixels(4), GUIPixels(4))
     QuickFilterIcon("all", "All files")
     imgui.SameLine(ctx)
     QuickFilterIcon("loop", "Audio loops")
@@ -20928,7 +20979,7 @@ function DrawMediaTagBar()
         select(1, imgui.GetContentRegionAvail(ctx)),
         visible_width - tag_panel_x - math.max(8, tag_panel_x)))
     local tag_panel_left, tag_panel_right
-    imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, 0, 1)
+    imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, 0, GUIPixels(1))
     if imgui.BeginChild(
         ctx, "##media_tag_facets", tag_panel_width, tag_area_height, 0, 0) then
         local child_x = select(1, imgui.GetWindowPos(ctx))
@@ -20953,9 +21004,9 @@ function DrawMediaTagBar()
                 imgui.TextDisabled(ctx, "No tags available")
             end
         else
-        imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, 4, 1)
+        imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, GUIPixels(4), GUIPixels(1))
         imgui.PushStyleVar(ctx, imgui.StyleVar_FrameRounding, 0)
-        imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, 3, 2)
+        imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, GUIPixels(3), GUIPixels(2))
         local layout_rows = GetMediaTagLayoutRows(tags, tag_line_width)
         local tag_accent = state.resolved_theme
             and state.resolved_theme.accent or state.theme.colors.accent
@@ -21396,7 +21447,7 @@ function DrawMediaTagEditor()
                 end
             end
             imgui.Spacing(ctx)
-            if imgui.Button(ctx, "Cancel", 90, 0) then
+            if imgui.Button(ctx, "Cancel", GUIPixels(90), 0) then
                 editor.loading_cancelled = true
                 if not editor.loading_request_started then
                     editor.loading = false
@@ -21408,7 +21459,7 @@ function DrawMediaTagEditor()
         elseif editor.loading_error then
             imgui.Spacing(ctx)
             imgui.TextDisabled(ctx, editor.loading_error)
-            if imgui.Button(ctx, "Close", 90, 0) then
+            if imgui.Button(ctx, "Close", GUIPixels(90), 0) then
                 editor.loading_error = nil
                 imgui.CloseCurrentPopup(ctx)
             end
@@ -21460,8 +21511,8 @@ function DrawMediaTagEditor()
         imgui.Spacing(ctx)
         imgui.Text(ctx, "Active tags")
         imgui.PushStyleVar(ctx, imgui.StyleVar_FrameRounding, 0)
-        imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, 5, 2)
-        imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, 4, 3)
+        imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, GUIPixels(5), GUIPixels(2))
+        imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, GUIPixels(4), GUIPixels(3))
         if #(editor.tags or {}) == 0 then
             imgui.TextDisabled(ctx, "No tags added")
         else
@@ -21554,7 +21605,7 @@ function DrawMediaTagEditor()
 
         imgui.Spacing(ctx)
         imgui.Text(ctx, "Add tags")
-        imgui.SetNextItemWidth(ctx, 330)
+        imgui.SetNextItemWidth(ctx, GUIPixels(330))
         local changed, value = imgui.InputTextWithHint(
             ctx, "##media_tags", "Type tags, separated by commas", editor.value)
         if changed then editor.value = value end
@@ -21562,7 +21613,7 @@ function DrawMediaTagEditor()
         -- browser shortcuts must not invoke REAPER actions such as transport.
         state.search_active = state.search_active or imgui.IsItemActive(ctx)
         imgui.SameLine(ctx)
-        if imgui.Button(ctx, "Add", 72, 0) then
+        if imgui.Button(ctx, "Add", GUIPixels(72), 0) then
             AddEditorTags(editor.value)
             editor.value = ""
         end
@@ -21591,7 +21642,7 @@ function DrawMediaTagEditor()
         imgui.PopStyleVar(ctx, 3)
 
         imgui.Spacing(ctx)
-        if imgui.Button(ctx, "Save tags", 100, 0) then
+        if imgui.Button(ctx, "Save tags", GUIPixels(100), 0) then
             AddEditorTags(editor.value)
             local removed = editor.removed_tags or {}
             local added = editor.added_tags or {}
@@ -21675,7 +21726,7 @@ function DrawMediaTagEditor()
             imgui.CloseCurrentPopup(ctx)
         end
         imgui.SameLine(ctx)
-        if imgui.Button(ctx, "Cancel", 90, 0) then imgui.CloseCurrentPopup(ctx) end
+        if imgui.Button(ctx, "Cancel", GUIPixels(90), 0) then imgui.CloseCurrentPopup(ctx) end
         imgui.EndPopup(ctx)
     end
 end
@@ -21928,7 +21979,7 @@ function HandleFileInteraction(file_node, suppress_click, interaction)
         -- Optional cache hydration must not claim the database worker while a
         -- context menu is being displayed or interacted with.
         state.file_context_menu_open_frame = state.ui_frame_index
-        imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, 7, 5)
+        imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, GUIPixels(7), GUIPixels(5))
         state.next_hovered_path = filepath
         state.next_hovered_row_key = interaction.row_key
         if not state.multi_selected[filepath] then
@@ -22261,7 +22312,7 @@ function ProcessPendingMediaCtrlClick()
 end
 
 local function DrawCanonicalNavigationIcon(kind, enabled)
-    local size = 24
+    local size = GUIPixels(24)
     local x, y = imgui.GetCursorScreenPos(ctx)
     imgui.InvisibleButton(
         ctx, "##canonical_nav_" .. kind, size, size)
@@ -22312,7 +22363,7 @@ local function DrawCanonicalNavigationIcon(kind, enabled)
 end
 
 local function DrawCanonicalLuckyDice(browser)
-    local size = 24
+    local size = GUIPixels(24)
     local x, y = imgui.GetCursorScreenPos(ctx)
     local pressed = imgui.InvisibleButton(ctx, "##canonical_lucky_dice", size, size)
     local hovered = imgui.IsItemHovered(ctx)
@@ -22354,7 +22405,7 @@ local function DrawCanonicalLuckyDice(browser)
 end
 
 local function DrawFavoritesNavigationIcon(kind, active, tooltip)
-    local size = 24
+    local size = GUIPixels(24)
     local x, y = imgui.GetCursorScreenPos(ctx)
     local pressed = imgui.InvisibleButton(
         ctx, "##favorites_navigation_" .. tostring(kind), size, size)
@@ -22400,7 +22451,7 @@ function DrawFavoritesLibraryHeader(kind, tooltip)
     local _, text_min_y = imgui.GetItemRectMin(ctx)
     local _, text_max_y = imgui.GetItemRectMax(ctx)
     local restore_x, restore_y = imgui.GetCursorScreenPos(ctx)
-    local icon_size = 24
+    local icon_size = GUIPixels(24)
     imgui.SetCursorScreenPos(
         ctx,
         start_x + math.max(0, available_w - icon_size),
@@ -22701,8 +22752,8 @@ local function DrawUnifiedBrowserNavigation()
     local count_cursor_x, count_cursor_y = imgui.GetCursorScreenPos(ctx)
     imgui.SetCursorScreenPos(ctx, count_cursor_x,
         count_cursor_y + 2)
-    local badge_width = count_width + 16
-    local badge_height = 20
+    local badge_width = count_width + GUIPixels(16)
+    local badge_height = GUIPixels(20)
     imgui.Dummy(ctx, badge_width, badge_height)
     local badge_min_x, badge_min_y = imgui.GetItemRectMin(ctx)
     local badge_max_x, badge_max_y = imgui.GetItemRectMax(ctx)
@@ -22722,14 +22773,14 @@ local function DrawUnifiedBrowserNavigation()
         badge_min_x + (badge_width - count_width) * 0.5,
         badge_min_y + (badge_height - count_height) * 0.5,
         (badge_text & 0xFFFFFF00) | 0xC8, count_label)
-    local button_size = 24
-    local button_spacing = 4
+    local button_size = GUIPixels(24)
+    local button_spacing = GUIPixels(4)
     local button_count = state.favorites_mode and 3 or 1
     local toolbar_width = button_count * button_size
         + (button_count - 1) * button_spacing
     local toolbar_start = imgui.GetCursorPosX(ctx)
         + select(1, imgui.GetContentRegionAvail(ctx)) - toolbar_width
-    imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, button_spacing, 4)
+    imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, button_spacing, GUIPixels(4))
     imgui.SameLine(ctx)
     imgui.SetCursorPosX(ctx, toolbar_start)
     local toolbar_screen_x = select(1, imgui.GetCursorScreenPos(ctx))
@@ -22922,7 +22973,7 @@ DrawLibraryScanProgressPanel = function()
         or scan.phase == "commit" or scan.phase == "finalize_db" then
         imgui.TextDisabled(ctx,
             "This database step cannot be interrupted; finishing safely.")
-    elseif imgui.Button(ctx, "Cancel##library_scan_progress", 100, 0) then
+    elseif imgui.Button(ctx, "Cancel##library_scan_progress", GUIPixels(100), 0) then
         CancelLibraryScan()
     end
 end
@@ -23085,7 +23136,7 @@ function DrawCanonicalMainBrowser(avail_h)
         imgui.PushStyleColor(ctx, imgui.Col_ButtonActive,
             (((state.resolved_theme and state.resolved_theme.accent)
                 or state.theme.colors.accent) & 0xFFFFFF00) | 0x98)
-        imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, 8, 5)
+        imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, GUIPixels(8), GUIPixels(5))
         if imgui.Button(ctx,
             state.favorites_mode
                 and "\226\134\145  Load earlier favorite files##canonical_previous_window"
@@ -23717,7 +23768,7 @@ function DrawAccordionBrowser(avail_h)
                 imgui.PushStyleColor(ctx, imgui.Col_ButtonActive,
                     (((state.resolved_theme and state.resolved_theme.accent)
                         or state.theme.colors.accent) & 0xFFFFFF00) | 0x98)
-                imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, 8, 5)
+                imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, GUIPixels(8), GUIPixels(5))
                 if imgui.Button(ctx,
                     "\226\134\145  Load earlier favorite files##favorite_root_previous",
                     select(1, imgui.GetContentRegionAvail(ctx)), 0)
@@ -24062,7 +24113,7 @@ function DrawAccordionBrowser(avail_h)
             if node.path ~= "__favorite_files__"
                 and imgui.BeginPopup(ctx, folder_context_id) then
                 state.context_menu_active = true
-                imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, 7, 5)
+                imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, GUIPixels(7), GUIPixels(5))
                 state.next_hovered_path = node.path
                 state.next_hovered_row_key = nil
                 state.next_hovered_favorite_instance_key = state.favorites_mode
@@ -24257,7 +24308,7 @@ function DrawAccordionBrowser(avail_h)
                                 or state.theme.colors.accent)
                                 & 0xFFFFFF00) | 0x98)
                         imgui.PushStyleVar(
-                            ctx, imgui.StyleVar_FramePadding, 8, 5)
+                            ctx, imgui.StyleVar_FramePadding, GUIPixels(8), GUIPixels(5))
                         if imgui.Button(ctx,
                             (state.favorites_mode
                                 and "\226\134\145  Load earlier favorite files"
@@ -24427,7 +24478,7 @@ end
 
 function DrawKeyLockPiano()
     local piano_w = math.max(1, select(1, imgui.GetContentRegionAvail(ctx)))
-    local piano_h = 50
+    local piano_h = GUIPixels(50)
     imgui.Separator(ctx)
     local status
     local one_shot_key_bypassed = state.key_sync.enabled
@@ -24474,7 +24525,7 @@ function DrawKeyLockPiano()
         (header_accent & 0xFFFFFF00) | 0x18)
     imgui.PushStyleColor(ctx, imgui.Col_ButtonActive,
         (header_accent & 0xFFFFFF00) | 0x30)
-    local disclosure_clicked = imgui.Button(ctx, "##piano_disclosure", piano_w, 24)
+    local disclosure_clicked = imgui.Button(ctx, "##piano_disclosure", piano_w, GUIPixels(24))
     imgui.PopStyleColor(ctx, 4)
     local header_min_x, header_min_y = imgui.GetItemRectMin(ctx)
     local header_max_x, header_max_y = imgui.GetItemRectMax(ctx)
@@ -24714,13 +24765,13 @@ function DrawSmoothValueControl(id, value, min_value, max_value, width, format_v
 end
 
 function GetMediaPreviewFooterHeight(font_height)
-    local height = state.preview_footer_height or (font_height * 5 + 75)
+    local height = state.preview_footer_height or (font_height * 5 + GUIPixels(75))
     if state.preview_footer_piano_open ~= nil
         and state.preview_footer_piano_open ~= state.piano_open then
         height = height + (state.piano_open and 1 or -1)
-            * (state.preview_piano_height or 54)
+            * (state.preview_piano_height or GUIPixels(54))
     end
-    return math.max(100, height)
+    return math.max(GUIPixels(100), height)
 end
 
 function DrawMIDIPreview()
@@ -24777,7 +24828,7 @@ function DrawMIDIPreview()
     -- with the bottom at every browser font size.
     local font_height = select(2, imgui.CalcTextSize(ctx, "Ag"))
     local control_reserve = GetMediaPreviewFooterHeight(font_height)
-    local canvas_h = math.max(40, avail_y - control_reserve)
+    local canvas_h = math.max(GUIPixels(40), avail_y - control_reserve)
     local canvas_p0_x, canvas_p0_y = imgui.GetCursorScreenPos(ctx)
     local draw_list = imgui.GetWindowDrawList(ctx)
     local caption_scale = 0.65
@@ -25037,7 +25088,7 @@ function DrawMIDIPreview()
 
     local function CompactDivider()
         imgui.SameLine(ctx)
-        imgui.Dummy(ctx, 1, 24)
+        imgui.Dummy(ctx, GUIPixels(1), GUIPixels(24))
         local x1, y1 = imgui.GetItemRectMin(ctx)
         local x2, y2 = imgui.GetItemRectMax(ctx)
         local color = (((state.resolved_theme and state.resolved_theme.text)
@@ -25048,8 +25099,9 @@ function DrawMIDIPreview()
         imgui.SameLine(ctx)
     end
 
+    local playback_row_scale = 1
     local function CompactToggle(id, label, tooltip, enabled, width)
-        width = width or 30
+        width = GUIPixels(width or 30) * playback_row_scale
         local normal_text = (state.resolved_theme and state.resolved_theme.text)
             or state.theme.colors.text
         -- Keep these controls on ReaImGui's native input path. The former
@@ -25064,7 +25116,7 @@ function DrawMIDIPreview()
         imgui.PushStyleColor(ctx, imgui.Col_Button, button_bg)
         imgui.PushStyleColor(ctx, imgui.Col_ButtonHovered, button_hover)
         imgui.PushStyleColor(ctx, imgui.Col_ButtonActive, button_active)
-        local clicked = imgui.Button(ctx, "##" .. id, width, 24)
+        local clicked = imgui.Button(ctx, "##" .. id, width, GUIPixels(24))
         if clicked or imgui.IsItemActive(ctx) then
             -- Claim the gesture on mouse-down as well as mouse-up. Waiting for
             -- Button's completed-click result left an old browser activation
@@ -25118,7 +25170,7 @@ function DrawMIDIPreview()
             local text_w, text_h = imgui.CalcTextSize(ctx, label)
             imgui.DrawList_AddText(
                 draw, min_x + (width - text_w) * 0.5,
-                min_y + (24 - text_h) * 0.5, color, label)
+                min_y + (max_y - min_y - text_h) * 0.5, color, label)
         end
         if hovered then imgui.SetTooltip(ctx, tooltip) end
         return clicked
@@ -25127,6 +25179,14 @@ function DrawMIDIPreview()
     -- === COMPACT PLAYBACK ROW ===
     local row_origin_x = imgui.GetCursorPosX(ctx)
     local row_available_x = select(1, imgui.GetContentRegionAvail(ctx))
+    if state.gui_scale_percent > 100 then
+        local has_retrigger = state.is_playing and state.media_kind == "midi"
+            and state.current_file_is_one_shot
+        local button_width = has_retrigger and 238 or 208
+        local spacing_width = GUIPixels(has_retrigger and 47 or 42)
+        playback_row_scale = math.max(0.5, math.min(1,
+            (row_available_x - spacing_width) / GUIPixels(button_width)))
+    end
     if state.playback_row_width
         and row_available_x > state.playback_row_width then
         imgui.SetCursorPosX(
@@ -26361,7 +26421,7 @@ function GetFXDropTarget(mouse_x, mouse_y)
 end
 
 function DrawFXToolbarIcon(kind, active, tooltip)
-    local size = 28
+    local size = GUIPixels(28)
     local clicked = imgui.InvisibleButton(
         ctx, "##fx_toolbar_" .. tostring(kind), size, size)
     local min_x, min_y = imgui.GetItemRectMin(ctx)
@@ -26537,7 +26597,7 @@ function DrawFXFormatChecks()
     end
     local formats = fx.available_formats
 
-    imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, 2, 1)
+    imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, GUIPixels(2), GUIPixels(1))
     for index, format in ipairs(formats) do
         local changed, enabled = imgui.Checkbox(
             ctx, format .. "##fx_format_" .. format,
@@ -26945,7 +27005,7 @@ function DrawFXItemRow(
         end
     end
     if imgui.BeginPopupContextItem(ctx, "##fx_context_" .. unique_id) then
-        imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, 7, 5)
+        imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, GUIPixels(7), GUIPixels(5))
         EnsureFXContextSelection(item, unique_id)
         local selected_items = GetSelectedFXItems(item)
         local plural = #selected_items > 1
@@ -27748,7 +27808,7 @@ function DrawFXFavoritesPanel(footer_h)
             end
         end
         imgui.EndChild(ctx)
-        imgui.Button(ctx, "##fx_favorites_divider", -1, 5)
+        imgui.Button(ctx, "##fx_favorites_divider", -1, GUIPixels(5))
         local active = imgui.IsItemActive(ctx)
         local hovered = imgui.IsItemHovered(ctx)
         local x1, y1 = imgui.GetItemRectMin(ctx)
@@ -27957,7 +28017,7 @@ function DrawFXFolderDialog()
         local is_rename = dialog.mode:find("^rename") ~= nil
         imgui.Text(ctx, is_rename and "Rename Folder" or "Create Folder")
         imgui.Separator(ctx)
-        imgui.SetNextItemWidth(ctx, 280)
+        imgui.SetNextItemWidth(ctx, GUIPixels(280))
         local changed, value = imgui.InputTextWithHint(
             ctx, "##fx_folder_name", "Folder name", dialog.value)
         if changed then dialog.value = value end
@@ -28109,7 +28169,7 @@ function DrawFXBrowser()
         ctx, "##fx_browser", panel_w, panel_h,
         FLG_CHILD_BORDER)
     if child_visible then
-        imgui.SetNextItemWidth(ctx, -42)
+        imgui.SetNextItemWidth(ctx, GUIPixels(-42))
         if imgui.SetNextItemAllowOverlap then
             imgui.SetNextItemAllowOverlap(ctx)
         end
@@ -28175,7 +28235,7 @@ function DrawFXBrowser()
 
         imgui.Separator(ctx)
 
-        local footer_h = 34
+        local footer_h = GUIPixels(34)
         fx.favorite_drop_active = false
         fx.favorite_drop_target = ""
         DrawFXFavoritesPanel(footer_h)
@@ -29565,7 +29625,7 @@ function DrawActionBrowserRow(
             .. "\nCommand ID: " .. item.command_text)
     end
     if imgui.BeginPopupContextItem(ctx, "##action_context_" .. row_id) then
-        imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, 7, 5)
+        imgui.PushStyleVar(ctx, imgui.StyleVar_ItemSpacing, GUIPixels(7), GUIPixels(5))
         EnsureBrowserActionContextSelection(item, row_id)
         local selected_items = GetSelectedBrowserActions(item)
         local plural = #selected_items > 1
@@ -29768,7 +29828,7 @@ function DrawActionsFolderDialog()
         imgui.Text(ctx, is_rename
             and "Rename Favorites Folder" or "Create Favorites Folder")
         imgui.Separator(ctx)
-        imgui.SetNextItemWidth(ctx, 280)
+        imgui.SetNextItemWidth(ctx, GUIPixels(280))
         local changed, value = imgui.InputTextWithHint(
             ctx, "##action_folder_name", "Folder name", dialog.value)
         if changed then dialog.value = value end
@@ -30420,12 +30480,14 @@ function DrawMainTabs()
     local inactive_text = BlendColor(base_text, header_bg, 0.48)
     local transparent = 0x00000000
     local navigation_width = select(1, imgui.GetContentRegionAvail(ctx))
-    local settings_width = 28
-    local settings_right_inset = 9
-    local navigation_gap = 3
-    local navigation_button_width = math.max(72, math.min(96, math.floor(
-        (navigation_width - settings_width - settings_right_inset
-            - navigation_gap * 3) / 3)))
+    local settings_width = GUIPixels(28)
+    local settings_right_inset = GUIPixels(9)
+    local navigation_gap = state.gui_scale_percent == 100 and 3 or GUIPixels(5)
+    local navigation_button_width = math.max(
+        math.min(72, GUIPixels(72)),
+        math.min(GUIPixels(96), math.floor(
+            (navigation_width - settings_width - settings_right_inset
+                - navigation_gap * 3) / 3)))
 
     local function DrawNavigationButton(parts, id, tab, tooltip)
         local active = state.active_main_tab == tab
@@ -30439,9 +30501,9 @@ function DrawMainTabs()
             (header_color & 0xFFFFFF00) | 0x30)
         imgui.PushStyleVar(ctx, imgui.StyleVar_FrameBorderSize, 0)
         imgui.PushStyleVar(ctx, imgui.StyleVar_FrameRounding, 5)
-        imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, 8, 6)
+        imgui.PushStyleVar(ctx, imgui.StyleVar_FramePadding, GUIPixels(8), GUIPixels(6))
         if imgui.Button(ctx, "##" .. id,
-            navigation_button_width, 36) then
+            navigation_button_width, GUIPixels(36)) then
             state.active_main_tab = tab
             r.SetExtState(EXT_SECTION, "active_main_tab", tab, true)
         end
@@ -30451,7 +30513,7 @@ function DrawMainTabs()
         -- advance widths differ by font/platform; centering a space-padded
         -- label made the three otherwise equal tabs look uneven.
         if state.star_font then imgui.PushFont(ctx, state.star_font) end
-        local part_gap = 10
+        local part_gap = GUIPixels(10)
         local part_widths = {}
         local content_width = 0
         local content_height = 0
@@ -30501,7 +30563,7 @@ function DrawMainTabs()
     -- The cog is an icon, not a framed button. Dummy supplies layout and a
     -- generous hit target without creating an active/captured ImGui button;
     -- hover color is the only interaction decoration.
-    imgui.Dummy(ctx, settings_width, 36)
+    imgui.Dummy(ctx, settings_width, GUIPixels(36))
     local settings_hovered = imgui.IsItemHovered(ctx)
     if settings_hovered and imgui.IsMouseClicked(ctx, 0) then
         CancelPendingMediaRowActivation()
@@ -30515,18 +30577,18 @@ function DrawMainTabs()
     local settings_cy = (settings_min_y + settings_max_y) * 0.5
     local settings_draw = imgui.GetWindowDrawList(ctx)
     imgui.DrawList_AddCircle(
-        settings_draw, settings_cx, settings_cy, 5.2,
+        settings_draw, settings_cx, settings_cy, GUIPixels(5.2),
         settings_color, 0, 1.15)
     imgui.DrawList_AddCircle(
-        settings_draw, settings_cx, settings_cy, 1.7,
+        settings_draw, settings_cx, settings_cy, GUIPixels(1.7),
         settings_color, 0, 1.05)
     for spoke = 0, 7 do
         local angle = spoke * math.pi / 4
         imgui.DrawList_AddLine(settings_draw,
-            settings_cx + math.cos(angle) * 6.7,
-            settings_cy + math.sin(angle) * 6.7,
-            settings_cx + math.cos(angle) * 8.2,
-            settings_cy + math.sin(angle) * 8.2,
+            settings_cx + math.cos(angle) * GUIPixels(6.7),
+            settings_cy + math.sin(angle) * GUIPixels(6.7),
+            settings_cx + math.cos(angle) * GUIPixels(8.2),
+            settings_cy + math.sin(angle) * GUIPixels(8.2),
             settings_color, 1.05)
     end
     if settings_hovered then imgui.SetTooltip(ctx, "Settings") end
@@ -30552,15 +30614,18 @@ function DrawMainTabs()
         DrawMediaTagBar()
         local remaining_h = select(2, imgui.GetContentRegionAvail(ctx))
         local font_height = select(2, imgui.CalcTextSize(ctx, "Ag"))
-        local original_preview_height = math.max(280, font_height * 6 + 145)
+        local original_preview_height = math.max(GUIPixels(280), font_height * 6 + GUIPixels(145))
         local footer_height = GetMediaPreviewFooterHeight(font_height)
         -- Normalize to the expanded footer when choosing the canvas height.
         -- Collapsing the keyboard reduces only the footer reservation.
         local expanded_footer_height = footer_height
-            + (state.piano_open and 0 or (state.preview_piano_height or 54))
-        local original_canvas_height = math.max(40,
-            original_preview_height - expanded_footer_height - 16)
-        local preview_height = footer_height + 16 + math.max(40, original_canvas_height * 2 / 3)
+            + (state.piano_open and 0 or (state.preview_piano_height or GUIPixels(54)))
+        local minimum_canvas_height = GUIPixels(40)
+        local preview_padding = GUIPixels(16)
+        local original_canvas_height = math.max(minimum_canvas_height,
+            original_preview_height - expanded_footer_height - preview_padding)
+        local preview_height = footer_height + preview_padding
+            + math.max(minimum_canvas_height, original_canvas_height * 2 / 3)
         local browser_height = math.max(80, remaining_h - preview_height - 4)
         DrawAccordionBrowser(browser_height)
         DrawMIDIPreview()
@@ -30765,7 +30830,7 @@ function DrawEULAAcceptance()
     imgui.PopStyleColor(ctx, 2)
     imgui.Spacing(ctx)
 
-    if imgui.Button(ctx, "Open EULA file", 130, 0) then
+    if imgui.Button(ctx, "Open EULA file", GUIPixels(130), 0) then
         if not OpenEULAFile() then
             eula.notice = "Could not open the system viewer; the complete agreement is displayed above."
         else
@@ -30787,7 +30852,7 @@ function DrawEULAAcceptance()
     imgui.TextDisabled(ctx,
         "Clicking Agree and Continue records your acceptance on this REAPER installation.")
     local footer_width = select(1, imgui.GetContentRegionAvail(ctx))
-    local button_gap = 8
+    local button_gap = GUIPixels(8)
     local button_width = math.max(120, (footer_width - button_gap) * 0.5)
     local agree_blocked = not eula.checkbox or not text or eula.error ~= nil
     local selected_text = state.resolved_theme
@@ -31049,7 +31114,7 @@ function Loop()
     if state.eula.required then
         imgui.SetNextWindowSize(ctx, 760, 700, imgui.Cond_Appearing)
     else
-        imgui.SetNextWindowSize(ctx, 360, 700, imgui.Cond_FirstUseEver)
+        imgui.SetNextWindowSize(ctx, GUIPixels(360), 700, imgui.Cond_FirstUseEver)
     end
     PushREAPERTheme()
     if state.font then imgui.PushFont(ctx, state.font) end
@@ -31335,7 +31400,7 @@ function Loop()
 
     if state.font then imgui.PopFont(ctx) end
     PopREAPERTheme()
-    FlushPendingFontSize()
+    FlushPendingAppearanceChanges()
 
     if state.eula.declined then open = false end
     if open then r.defer(Loop) else
