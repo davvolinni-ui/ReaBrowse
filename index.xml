@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="ReaBrowse" commit="1513de9020fd47c0e6b920e9c3783551b1944f11">
+<index version="1" name="ReaBrowse" commit="98f38f19dfc0cd348002f2c6160d6ac7039c6b38">
   <category name="ReaBrowse">
     <reapack name="ReaBrowse.lua" type="script" desc="ReaBrowse">
       <metadata>
@@ -152,6 +152,17 @@ Fixed Random browsing to stay within the selected library folder.]]></changelog>
         <source platform="win64" file="THIRD_PARTY_NOTICES.md">https://github.com/davvolinni-ui/ReaBrowse/raw/1513de9020fd47c0e6b920e9c3783551b1944f11/ReaBrowse/THIRD_PARTY_NOTICES.md</source>
         <source platform="win64" file="worker/publish/win-x64/ReaBrowseWorker.exe">https://github.com/davvolinni-ui/ReaBrowse/raw/1513de9020fd47c0e6b920e9c3783551b1944f11/ReaBrowse/worker/publish/win-x64/ReaBrowseWorker.exe</source>
         <source platform="win64" type="extension" file="reaper_reabrowse_native_drag.dll">https://github.com/davvolinni-ui/ReaBrowse/raw/1513de9020fd47c0e6b920e9c3783551b1944f11/ReaBrowse/reaper_reabrowse_native_drag.dll</source>
+      </version>
+      <version name="1.0.0-rc12" author="davvolinni-ui" time="2026-11-15T07:48:53Z">
+        <changelog><![CDATA[Added GUI scaling from 75% to 150% in 5-point increments under Settings > Appearance.
+Scale changes apply immediately and are saved between launches.]]></changelog>
+        <source main="main" platform="win64">https://github.com/davvolinni-ui/ReaBrowse/raw/98f38f19dfc0cd348002f2c6160d6ac7039c6b38/ReaBrowse/ReaBrowse.lua</source>
+        <source platform="win64" file="ReaBrowse_Canonical_Schema_v5.sql">https://github.com/davvolinni-ui/ReaBrowse/raw/98f38f19dfc0cd348002f2c6160d6ac7039c6b38/ReaBrowse/ReaBrowse_Canonical_Schema_v5.sql</source>
+        <source platform="win64" file="sqlite3.exe">https://github.com/davvolinni-ui/ReaBrowse/raw/98f38f19dfc0cd348002f2c6160d6ac7039c6b38/ReaBrowse/sqlite3.exe</source>
+        <source platform="win64" file="EULA.md">https://github.com/davvolinni-ui/ReaBrowse/raw/98f38f19dfc0cd348002f2c6160d6ac7039c6b38/ReaBrowse/EULA.md</source>
+        <source platform="win64" file="THIRD_PARTY_NOTICES.md">https://github.com/davvolinni-ui/ReaBrowse/raw/98f38f19dfc0cd348002f2c6160d6ac7039c6b38/ReaBrowse/THIRD_PARTY_NOTICES.md</source>
+        <source platform="win64" file="worker/publish/win-x64/ReaBrowseWorker.exe">https://github.com/davvolinni-ui/ReaBrowse/raw/98f38f19dfc0cd348002f2c6160d6ac7039c6b38/ReaBrowse/worker/publish/win-x64/ReaBrowseWorker.exe</source>
+        <source platform="win64" type="extension" file="reaper_reabrowse_native_drag.dll">https://github.com/davvolinni-ui/ReaBrowse/raw/98f38f19dfc0cd348002f2c6160d6ac7039c6b38/ReaBrowse/reaper_reabrowse_native_drag.dll</source>
       </version>
     </reapack>
   </category>
