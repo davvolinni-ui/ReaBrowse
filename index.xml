@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="ReaBrowse" commit="2ad39493263a1bb8a21acef1e2b157c5f97d3aa8">
+<index version="1" name="ReaBrowse" commit="9dfff45488292afc16caf8c88457de6d50c0a64d">
   <category name="ReaBrowse">
     <reapack name="ReaBrowse.lua" type="script" desc="ReaBrowse">
       <metadata>
@@ -174,6 +174,19 @@ Reduced ReaBrowse heartbeat writes from once a second to once every ten seconds.
         <source platform="win64" file="THIRD_PARTY_NOTICES.md">https://github.com/davvolinni-ui/ReaBrowse/raw/2ad39493263a1bb8a21acef1e2b157c5f97d3aa8/ReaBrowse/THIRD_PARTY_NOTICES.md</source>
         <source platform="win64" file="worker/publish/win-x64/ReaBrowseWorker.exe">https://github.com/davvolinni-ui/ReaBrowse/raw/2ad39493263a1bb8a21acef1e2b157c5f97d3aa8/ReaBrowse/worker/publish/win-x64/ReaBrowseWorker.exe</source>
         <source platform="win64" type="extension" file="reaper_reabrowse_native_drag.dll">https://github.com/davvolinni-ui/ReaBrowse/raw/2ad39493263a1bb8a21acef1e2b157c5f97d3aa8/ReaBrowse/reaper_reabrowse_native_drag.dll</source>
+      </version>
+      <version name="1.0.0-rc14" author="davvolinni-ui" time="2026-12-09T11:19:18Z">
+        <changelog><![CDATA[FX search ranks exact plug-in names first, then name matches, then metadata. Proq and proq4 find Pro-Q, and install folder names no longer inflate results.
+Actions and scripts rank exact titles and command IDs first, then title words, then author and section matches.
+Configure double-click, middle-click, and Enter independently for audio files. RS5K can load into an open instance or create a new track, like Cartridge.
+Includes the rc13 worker idle recovery fix and 10-second owner heartbeat.]]></changelog>
+        <source main="main" platform="win64">https://github.com/davvolinni-ui/ReaBrowse/raw/9dfff45488292afc16caf8c88457de6d50c0a64d/ReaBrowse/ReaBrowse.lua</source>
+        <source platform="win64" file="ReaBrowse_Canonical_Schema_v5.sql">https://github.com/davvolinni-ui/ReaBrowse/raw/9dfff45488292afc16caf8c88457de6d50c0a64d/ReaBrowse/ReaBrowse_Canonical_Schema_v5.sql</source>
+        <source platform="win64" file="sqlite3.exe">https://github.com/davvolinni-ui/ReaBrowse/raw/9dfff45488292afc16caf8c88457de6d50c0a64d/ReaBrowse/sqlite3.exe</source>
+        <source platform="win64" file="EULA.md">https://github.com/davvolinni-ui/ReaBrowse/raw/9dfff45488292afc16caf8c88457de6d50c0a64d/ReaBrowse/EULA.md</source>
+        <source platform="win64" file="THIRD_PARTY_NOTICES.md">https://github.com/davvolinni-ui/ReaBrowse/raw/9dfff45488292afc16caf8c88457de6d50c0a64d/ReaBrowse/THIRD_PARTY_NOTICES.md</source>
+        <source platform="win64" file="worker/publish/win-x64/ReaBrowseWorker.exe">https://github.com/davvolinni-ui/ReaBrowse/raw/9dfff45488292afc16caf8c88457de6d50c0a64d/ReaBrowse/worker/publish/win-x64/ReaBrowseWorker.exe</source>
+        <source platform="win64" type="extension" file="reaper_reabrowse_native_drag.dll">https://github.com/davvolinni-ui/ReaBrowse/raw/9dfff45488292afc16caf8c88457de6d50c0a64d/ReaBrowse/reaper_reabrowse_native_drag.dll</source>
       </version>
     </reapack>
   </category>
