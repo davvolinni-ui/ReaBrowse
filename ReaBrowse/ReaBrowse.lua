@@ -1,5 +1,5 @@
 -- @description ReaBrowse
--- @version 1.0.0-rc13
+-- @version 1.0.0-rc14
 -- @author davvolinni-ui
 -- @links
 --   Support https://forum.cockos.com/showthread.php?p=2958956#post2958956
@@ -9,8 +9,10 @@
 --   Requires Windows x64, REAPER 7.0 or newer, ReaImGui 0.9 or newer,
 --   and the SWS Extension for full arrange-view drag-and-drop support.
 -- @changelog
---   Fixed the first uncached folder open after the database worker shuts down from inactivity.
---   Reduced ReaBrowse heartbeat writes from once a second to once every ten seconds.
+--   FX search ranks exact plug-in names first, then name matches, then metadata. Proq and proq4 find Pro-Q, and install folder names no longer inflate results.
+--   Actions and scripts rank exact titles and command IDs first, then title words, then author and section matches.
+--   Configure double-click, middle-click, and Enter independently for audio files. RS5K can load into an open instance or create a new track, like Cartridge.
+--   Includes the rc13 worker idle recovery fix and 10-second owner heartbeat.
 -- @metapackage
 -- @provides
 --   [win64 main] .
@@ -82,10 +84,28 @@ local STYLE_POPUP_BORDER_SIZE =
 
 local ctx = imgui.CreateContext("ReaBrowse", imgui.ConfigFlags_DockingEnable)
 local EXT_SECTION = "ReaBrowse"
+AUDIO_FILE_GESTURES = {
+    {key = "double_click", label = "Double-click", default = "insert_media"},
+    {key = "middle_click", label = "Middle-click", default = "cartridge"},
+    {key = "enter", label = "Enter", default = "readrum"},
+}
+AUDIO_FILE_ACTIONS = {
+    {key = "insert_media", label = "Insert media"},
+    {key = "cartridge", label = "Cartridge (reuse or create)"},
+    {key = "cartridge_new", label = "New Cartridge track"},
+    {key = "rs5k", label = "RS5K (reuse or create)"},
+    {key = "rs5k_new", label = "New RS5K track"},
+    {key = "readrum", label = "ReaDrumXT"},
+}
+AUDIO_FILE_ACTION_LABELS = {}
+for _, action in ipairs(AUDIO_FILE_ACTIONS) do
+    AUDIO_FILE_ACTION_LABELS[action.key] = action.label
+end
 -- Increment only when the distributed EULA changes materially.
 REABROWSE_EULA_VERSION = 1
 
 local state = {
+    audio_file_actions = {},
     eula = {
         required = true,
         accepted = false,
@@ -899,10 +919,14 @@ function NormalizeBrowserSearchTokens(value)
         :gsub("[%p%s]+", " "):match("^%s*(.-)%s*$"))
 end
 
-function BrowserSearchTokensMatch(normalized_text, normalized_query)
+function BrowserSearchTokensMatch(normalized_text, normalized_query, word_prefix)
     if normalized_query == "" then return true end
     for term in normalized_query:gmatch("%S+") do
-        if not normalized_text:find(term, 1, true) then return false end
+        if word_prefix then
+            if not normalized_text:find("%f[^%s%z]" .. term) then return false end
+        elseif not normalized_text:find(term, 1, true) then
+            return false
+        end
     end
     return true
 end
@@ -3851,6 +3875,9 @@ end
 
 local function ClearReaBrowseSettings()
     if not r.DeleteExtState then return end
+    for _, gesture in ipairs(AUDIO_FILE_GESTURES) do
+        r.DeleteExtState(EXT_SECTION, "audio_file_action_" .. gesture.key, true)
+    end
     local root_count = tonumber(r.GetExtState(EXT_SECTION, "root_count")) or 0
     for index = 1, math.max(0, math.floor(root_count)) do
         r.DeleteExtState(EXT_SECTION, "root_" .. tostring(index), true)
@@ -12530,6 +12557,10 @@ function SaveSettings()
     PersistSetting("root_paths", root_paths)
     PersistSetting("root_count", #state.root_folders)
     PersistSetting("auto_play", state.auto_play and "1" or "0")
+    for _, gesture in ipairs(AUDIO_FILE_GESTURES) do
+        PersistSetting("audio_file_action_" .. gesture.key,
+            state.audio_file_actions[gesture.key])
+    end
     PersistSetting("preview_transport_mode",
         state.preview_transport_mode or "follow")
     PersistSetting("loop_preview", state.loop_preview and "1" or "0")
@@ -12642,6 +12673,11 @@ function LoadSettings()
     state.root_settings_need_repair = root_count ~= #state.root_folders
         or RootListSignature(saved_roots) ~= RootListSignature(numbered_roots)
     state.auto_play = r.GetExtState(EXT_SECTION, "auto_play") ~= "0"
+    for _, gesture in ipairs(AUDIO_FILE_GESTURES) do
+        local saved = r.GetExtState(EXT_SECTION, "audio_file_action_" .. gesture.key)
+        state.audio_file_actions[gesture.key] = AUDIO_FILE_ACTION_LABELS[saved]
+            and saved or gesture.default
+    end
     local saved_transport_mode = r.GetExtState(
         EXT_SECTION, "preview_transport_mode")
     if saved_transport_mode ~= "independent"
@@ -17568,6 +17604,7 @@ function InsertMIDIAt(filepath, track, pos)
     
     if not source then return false end
     r.SetMediaItemTake_Source(take, source)
+    r.GetSetMediaItemTakeInfo_String(take, "P_NAME", GetFileName(filepath), true)
     
     local insert_pos = pos or r.GetCursorPosition()
     r.SetMediaItemInfo_Value(item, "D_POSITION", insert_pos)
@@ -17726,40 +17763,36 @@ function TriggerCartridgeLoad(track, fx_index, filepath)
     return true
 end
 
-function FindActiveCartridge()
-    -- Match Cartridge's official action semantics: an open Cartridge UI is the
-    -- active destination. Prefer the selected track, then search the project.
-    local selected_track = r.GetSelectedTrack(0, 0)
-    if selected_track then
-        for fx = 0, r.TrackFX_GetCount(selected_track) - 1 do
-            if r.TrackFX_GetOpen(selected_track, fx)
-                and IsCartridgeFX(selected_track, fx) then
-                return selected_track, fx
+function FindOpenSampler(is_sampler)
+    local function FindOnTrack(track)
+        if not track then return nil end
+        for fx = 0, r.TrackFX_GetCount(track) - 1 do
+            if r.TrackFX_GetOpen(track, fx) and is_sampler(track, fx) then
+                return fx
             end
         end
     end
+
+    -- An open UI is the active destination. Prefer the selected track.
+    local selected_track = r.GetSelectedTrack(0, 0)
+    local selected_fx = FindOnTrack(selected_track)
+    if selected_fx then return selected_track, selected_fx end
     for track_index = 0, r.CountTracks(0) - 1 do
         local track = r.GetTrack(0, track_index)
         if track ~= selected_track then
-            for fx = 0, r.TrackFX_GetCount(track) - 1 do
-                if r.TrackFX_GetOpen(track, fx) and IsCartridgeFX(track, fx) then
-                    return track, fx
-                end
-            end
+            local fx = FindOnTrack(track)
+            if fx then return track, fx end
         end
     end
     local master = r.GetMasterTrack(0)
-    for fx = 0, r.TrackFX_GetCount(master) - 1 do
-        if r.TrackFX_GetOpen(master, fx) and IsCartridgeFX(master, fx) then
-            return master, fx
-        end
-    end
-    return nil, nil
+    local master_fx = FindOnTrack(master)
+    if master_fx then return master, master_fx end
 end
 
-function LoadFileIntoActiveCartridge(filepath)
-    local track, fx_index = FindActiveCartridge()
+function LoadFileIntoActiveCartridge(filepath, create_if_missing)
+    local track, fx_index = FindOpenSampler(IsCartridgeFX)
     if not track then
+        if create_if_missing then return OpenFileInNewCartridge(filepath) end
         r.ShowMessageBox(
             "No active Cartridge instance was found.\n\nOpen a Cartridge interface and try again.",
             "ReaBrowse - Cartridge", 0)
@@ -17844,7 +17877,15 @@ function SetRS5KSample(track, fx_index, filepath)
     return true
 end
 
-function InsertFileInNewRS5K(filepath)
+function IsRS5KFX(track, fx_index)
+    local found, name = r.TrackFX_GetNamedConfigParm(track, fx_index, "original_name")
+    if not found then
+        found, name = r.TrackFX_GetFXName(track, fx_index)
+    end
+    return found and name:lower():find("reasamplomatic5000", 1, true) ~= nil
+end
+
+function InsertFileInRS5K(filepath, reuse_open)
     if not filepath or not IsAudioFile(filepath) or not FileExists(filepath) then
         r.ShowMessageBox("The selected file is not a readable audio file.",
             "ReaBrowse - RS5K", 0)
@@ -17852,6 +17893,23 @@ function InsertFileInNewRS5K(filepath)
     end
 
     StopPreview()
+    if reuse_open then
+        local track, fx_index = FindOpenSampler(IsRS5KFX)
+        if track then
+            r.Undo_BeginBlock()
+            local loaded, load_error = SetRS5KSample(track, fx_index, filepath)
+            r.Undo_EndBlock(loaded and "Load sample into RS5K"
+                or "RS5K sample load failed", -1)
+            if not loaded then
+                r.ShowMessageBox(load_error or "RS5K could not load this sample.",
+                    "ReaBrowse - RS5K", 0)
+                return false
+            end
+            QueueCanonicalUsage(filepath)
+            return true
+        end
+    end
+
     local track_index = r.CountTracks(0)
     r.Undo_BeginBlock()
     r.InsertTrackAtIndex(track_index, true)
@@ -17901,7 +17959,7 @@ function InsertFileInNewRS5K(filepath)
     return true
 end
 
-function InsertFileFromBrowserDoubleClick(filepath)
+function InsertFileFromBrowser(filepath)
     local selected_track = r.GetSelectedTrack(0, 0)
     if selected_track then
         return InsertMIDIAt(
@@ -18448,7 +18506,7 @@ function NewReaDrumBridgeRequestID()
         math.random(0, 999999))
 end
 
-function SendSelectedFilesToReaDrum(fallback_path)
+function SendSelectedFilesToReaDrum(fallback_path, only_fallback)
     if state.readrum_bridge_pending then
         r.ShowMessageBox(
             "ReaDrum is still processing the previous sample batch.",
@@ -18456,7 +18514,8 @@ function SendSelectedFilesToReaDrum(fallback_path)
         return false
     end
 
-    local paths = GetSelectedFilePaths(fallback_path)
+    local paths = only_fallback and {fallback_path}
+        or GetSelectedFilePaths(fallback_path)
     if #paths == 0 then return false end
 
     local project = select(1, r.EnumProjects(-1, ""))
@@ -18484,6 +18543,24 @@ function SendSelectedFilesToReaDrum(fallback_path)
         next_poll_at = 0,
     }
     return true
+end
+
+function RunAudioFileAction(gesture, filepath)
+    local action = state.audio_file_actions[gesture]
+    if action == "insert_media" then
+        return InsertFileFromBrowser(filepath)
+    elseif action == "cartridge" then
+        return LoadFileIntoActiveCartridge(filepath, true)
+    elseif action == "cartridge_new" then
+        return OpenFileInNewCartridge(filepath)
+    elseif action == "rs5k" or action == "rs5k_new" then
+        return InsertFileInRS5K(filepath, action == "rs5k")
+    elseif action == "readrum" then
+        -- A click on an unselected row targets that file. Enter sends the
+        -- keyboard selection through the existing ReaDrumXT batch action.
+        return SendSelectedFilesToReaDrum(filepath,
+            gesture ~= "enter" and not state.multi_selected[filepath])
+    end
 end
 
 function PollReaDrumBridgeAcknowledgement()
@@ -19178,7 +19255,7 @@ function HandleBrowserKeys()
         or imgui.IsKeyPressed(ctx, imgui.Key_KeypadEnter, false) then
         if idx then
             if it.type == "file" and IsAudioFile(it.path) then
-                SendSelectedFilesToReaDrum(it.path)
+                RunAudioFileAction("enter", it.path)
             elseif it.type == "file" then
                 PlayFile(it.path)
             elseif canonical_random_list and it.node
@@ -19449,6 +19526,24 @@ function DrawOneShotModeSettings()
     imgui.Unindent(ctx, 18)
 end
 
+function DrawAudioFileShortcutSettings()
+    imgui.Text(ctx, "Audio file shortcuts")
+    imgui.Separator(ctx)
+    for _, gesture in ipairs(AUDIO_FILE_GESTURES) do
+        local current = state.audio_file_actions[gesture.key]
+        imgui.SetNextItemWidth(ctx, GUIPixels(270))
+        if imgui.BeginCombo(ctx, gesture.label, AUDIO_FILE_ACTION_LABELS[current]) then
+            for _, choice in ipairs(AUDIO_FILE_ACTIONS) do
+                if imgui.Selectable(ctx, choice.label, current == choice.key) then
+                    state.audio_file_actions[gesture.key] = choice.key
+                    SaveSettings()
+                end
+            end
+            imgui.EndCombo(ctx)
+        end
+    end
+end
+
 function DrawSettingsPopup()
     if not state.show_settings then return end
     -- A bounded, scrolling window prevents the accumulated settings from
@@ -19561,6 +19656,16 @@ function DrawSettingsPopup()
             imgui.EndPopup(ctx)
         end
                 imgui.EndChild(ctx)
+                end
+                imgui.EndTabItem(ctx)
+            end
+
+            if imgui.BeginTabItem(ctx, "Shortcuts") then
+                if imgui.BeginChild(
+                    ctx, "##settings_shortcuts", 0,
+                    settings_body_height, 0, FLG_NO_NAV_INPUTS) then
+                    DrawAudioFileShortcutSettings()
+                    imgui.EndChild(ctx)
                 end
                 imgui.EndTabItem(ctx)
             end
@@ -21920,21 +22025,17 @@ function HandleFileInteraction(file_node, suppress_click, interaction)
             imgui.SetTooltip(ctx, "Tags: " .. table.concat(tags, ", "))
         end
         if interaction.double_clicked then
-            InsertFileFromBrowserDoubleClick(filepath)
+            if IsAudioFile(filepath) then
+                RunAudioFileAction("double_click", filepath)
+            else
+                InsertFileFromBrowser(filepath)
+            end
         end
     end
 
-    -- One middle-click provides both Cartridge actions: target the currently
-    -- open Cartridge interface when one exists, otherwise create a new one.
-    -- Keep this independent from left-click selection and drag handling.
     if not suppress_click and interaction.middle_clicked
         and IsAudioFile(filepath) then
-        local cartridge_track = FindActiveCartridge()
-        if cartridge_track then
-            LoadFileIntoActiveCartridge(filepath)
-        else
-            OpenFileInNewCartridge(filepath)
-        end
+        RunAudioFileAction("middle_click", filepath)
     end
     
     if not suppress_click
@@ -22046,7 +22147,7 @@ function HandleFileInteraction(file_node, suppress_click, interaction)
                 LoadFileIntoActiveCartridge(selected_paths[1])
             end)
             DrawCartridgeMenuItem("Insert to New RS5K", function()
-                InsertFileInNewRS5K(selected_paths[1])
+                InsertFileInRS5K(selected_paths[1], false)
             end)
             imgui.Separator(ctx)
         end
@@ -25825,6 +25926,69 @@ function ProcessFXScan()
     fx.status = "Refreshing plug-in list..."
 end
 
+function BuildFXSearchMatcher(query, word_prefix)
+    local terms, model_patterns = {}, {}
+    -- Lua uses NUL as the character before the start of a string.
+    local word_start = "%f[^%s%z]"
+    local previous_term
+    -- Accept both "q4" and "q 4" as the same model and version.
+    query = query:gsub(word_start .. "([a-z]) (%d+)%f[%W]", "%1%2")
+    for term in query:gmatch("%S+") do
+        local letter, version = term:match("^([a-z])(%d*)$")
+        if letter then
+            local pattern = word_start .. letter
+            if previous_term then
+                -- Keep a short model letter with the preceding word so
+                -- "pro q" finds "Pro-Q" or "ProQ" without matching "EQ".
+                terms[#terms] = nil
+                pattern = word_start .. previous_term .. " ?" .. letter
+            end
+            if version ~= "" then
+                pattern = pattern .. " ?" .. version .. "%f[%W]"
+            elseif previous_term then
+                pattern = pattern .. "%f[%A]"
+            end
+            model_patterns[#model_patterns + 1] = pattern
+            previous_term = nil
+        else
+            terms[#terms + 1] = term
+            previous_term = term
+        end
+    end
+    for index, term in ipairs(terms) do
+        local base, letter, version = term:match("^([a-z][a-z][a-z]+)([a-z])(%d*)$")
+        local spaced_model
+        if base then
+            -- Accept compact model names such as "proq" and "proq4".
+            local ending = version == "" and "%f[%A]" or " ?" .. version .. "%f[%D]"
+            spaced_model = word_start .. base .. " ?" .. letter .. ending
+        end
+        local pattern = word_prefix and word_start .. term
+        if term:match("^%d+$") then
+            pattern = "%f[%d]" .. term .. "%f[%D]"
+        elseif term:match("%d$") then
+            pattern = (pattern or term) .. "%f[%D]"
+        end
+        terms[index] = {
+            value = pattern or term,
+            plain = not pattern,
+            spaced_model = spaced_model,
+        }
+    end
+    return function(search_text)
+        for _, pattern in ipairs(model_patterns) do
+            if not search_text:find(pattern) then return false end
+        end
+        for _, term in ipairs(terms) do
+            if not search_text:find(term.value, 1, term.plain)
+                and not (term.spaced_model and search_text:find(term.spaced_model)) then
+                return false
+            end
+        end
+        return true
+    end
+end
+
 function UpdateFXFilter()
     local fx = state.fx_browser
     local enabled_formats = {}
@@ -25843,12 +26007,13 @@ function UpdateFXFilter()
     end
 
     local query = NormalizeBrowserSearchTokens(fx.search)
+    local has_query = query ~= ""
+    local compact_query = query:gsub(" ", "")
+    local matches_title = has_query and BuildFXSearchMatcher(query, true)
+    local matches_search = has_query and BuildFXSearchMatcher(query)
     local maker_query = NormalizeBrowserSearchTokens(fx.maker_filter)
-    local results = {}
+    local results, ranks = {}, {}
     for _, item in ipairs(fx.items) do
-        item.search_text = item.search_text or NormalizeBrowserSearchTokens(
-            item.name .. " " .. item.ident .. " " .. item.maker .. " "
-                .. item.category .. " " .. item.format)
         item.maker_search_text = item.maker_search_text
             or NormalizeBrowserSearchTokens(item.maker .. " " .. item.ident)
         local type_ok = fx.type_filter == "all" or item.kind == fx.type_filter
@@ -25856,13 +26021,50 @@ function UpdateFXFilter()
             or fx.format_enabled[item.format] == true
         local maker_ok = maker_query == ""
             or BrowserSearchTokensMatch(item.maker_search_text, maker_query)
-        local search_ok = BrowserSearchTokensMatch(item.search_text, query)
-        if type_ok and format_ok and maker_ok and search_ok then
-            results[#results + 1] = item
+        if type_ok and format_ok and maker_ok then
+            if has_query and not item.search_text then
+                local maker = NormalizeBrowserSearchTokens(item.maker)
+                local title = NormalizeFXMetadataName(item.name)
+                local product, suffix = title:match("^(.-)%s+%(([^()]*)%)$")
+                if suffix and maker ~= "" and NormalizeBrowserSearchTokens(suffix) == maker then
+                    title = product
+                end
+                item.search_title = NormalizeBrowserSearchTokens(title)
+                item.search_title_compact = item.search_title:gsub(" ", "")
+
+                -- A model phrase must occur within one field.
+                local ident = item.ident
+                if ident:match("^%a:[/\\]") or ident:match("^[/\\]") then
+                    -- Installation folders such as Program Files do not
+                    -- describe the plug-in. Keep its filename searchable.
+                    ident = ident:match("([^/\\]+)$") or ident
+                end
+                item.search_text = table.concat({
+                    NormalizeBrowserSearchTokens(item.name),
+                    NormalizeBrowserSearchTokens(ident),
+                    maker,
+                    NormalizeBrowserSearchTokens(item.category),
+                    NormalizeBrowserSearchTokens(item.format),
+                }, "\n")
+            end
+            local rank
+            if has_query then
+                if compact_query == item.search_title_compact then
+                    rank = 1
+                elseif matches_search(item.search_text) then
+                    rank = matches_title(item.search_title) and 2 or 3
+                end
+            end
+            if not has_query or rank then
+                results[#results + 1] = item
+                ranks[item] = rank
+            end
         end
     end
 
     table.sort(results, function(a, b)
+        local ar, br = ranks[a], ranks[b]
+        if ar ~= br then return ar < br end
         if fx.sort_mode == "name_za" then
             return a.name_lower > b.name_lower
         elseif fx.sort_mode == "maker" then
@@ -27667,17 +27869,15 @@ function DrawTrackTemplateNode(node, is_root)
     end
 end
 
-function CollectPresetTreeMatches(node, query, results)
+function CollectPresetTreeMatches(node, matches_search, results)
     if not node then return results end
-    results = results or {}
-    query = NormalizeBrowserSearchTokens(query)
     for _, folder in ipairs(node.folders or {}) do
-        CollectPresetTreeMatches(folder, query, results)
+        CollectPresetTreeMatches(folder, matches_search, results)
     end
     for _, item in ipairs(node.files or {}) do
-        local search_text = NormalizeBrowserSearchTokens(
-            item.name .. " " .. item.path)
-        if BrowserSearchTokensMatch(search_text, query) then
+        local search_text = NormalizeBrowserSearchTokens(item.name) .. "\n"
+            .. NormalizeBrowserSearchTokens(item.path)
+        if matches_search(search_text) then
             results[#results + 1] = item
         end
     end
@@ -28264,10 +28464,11 @@ function DrawFXBrowser()
                 local query = NormalizeBrowserSearchTokens(fx.search)
                 if fx.preset_search_query ~= query then
                     fx.preset_search_query = query
+                    local matches_search = BuildFXSearchMatcher(query)
                     fx.chain_search_results = CollectPresetTreeMatches(
-                        fx.chain_tree, query, {})
+                        fx.chain_tree, matches_search, {})
                     fx.template_search_results = CollectPresetTreeMatches(
-                        fx.track_template_tree, query, {})
+                        fx.track_template_tree, matches_search, {})
                 end
                 local chain_matches = fx.chain_search_results
                 local template_matches = fx.template_search_results
@@ -28845,6 +29046,29 @@ function GetBrowserActionSearchText(item)
     return item.search_text
 end
 
+function GetBrowserActionSearchTitle(item, query)
+    if not item.search_title then
+        local title = item.name_lower:match("^%s*[^:]+:%s*(.+)$") or item.name_lower
+        -- A metadata-only hit does not need title normalization.
+        if not BrowserSearchTokensMatch(title, query) then return nil end
+        if item.category == "Scripts" then
+            local extension = title:match("%.([a-z]+)$")
+            if extension == "lua" or extension == "eel" or extension == "py" then
+                title = title:sub(1, -#extension - 2)
+            end
+            -- ReaPack scripts often start with an Author_ prefix. Keep the
+            -- full title available for exact searches that include the author.
+            local without_author = title:match("^[%w.%-]+_([^_].*)$")
+            if without_author then
+                item.search_title_with_author = NormalizeBrowserActionSearch(title)
+                title = without_author
+            end
+        end
+        item.search_title = NormalizeBrowserActionSearch(title)
+    end
+    return item.search_title, item.search_title_with_author
+end
+
 function CompareBrowserActionNames(a, b)
     if a.name_lower == b.name_lower then return a.key < b.key end
     return a.name_lower < b.name_lower
@@ -29124,40 +29348,74 @@ function UpdateActionsFilter(force)
         return
     end
     local query = NormalizeBrowserActionSearch(actions.search)
-    local base_results, favorite_results, normal_results = {}, {}, {}
+    local has_query = query ~= ""
+    local rank_titles = #query > 1
+    local raw_query = actions.search:lower():match("^%s*(.-)%s*$")
+    local command_id = tonumber(raw_query:match("^%d+$"))
+    local named_command = raw_query:match("^_?([a-z][%w_]*)$")
+    if named_command then named_command = "_" .. named_command end
+    local sort_mode = actions.sort_mode or "name_az"
+    local presorted = sort_mode == "name_az" and actions.inventory_name_sorted
+    local base_results, ranks, groups = {}, {}, {}
+    if presorted then
+        for rank = 1, 4 do groups[rank] = {favorites = {}, others = {}} end
+    end
     for _, item in ipairs(actions.items) do
-        -- Empty-search browsing does not need the relatively expensive
-        -- punctuation/token normalization for every cached action. Build it
-        -- once, on demand, when the user actually searches.
-        local matches = query == "" or BrowserSearchTokensMatch(
-            GetBrowserActionSearchText(item), query)
         if (actions.section_filter == "all"
-                or item.section_id == actions.section_filter)
-            and matches then
-            base_results[#base_results + 1] = item
-            if actions.favorites[item.key] then
-                favorite_results[#favorite_results + 1] = item
-            else
-                normal_results[#normal_results + 1] = item
+                or item.section_id == actions.section_filter) then
+            local rank
+            if has_query then
+                if item.command_id == command_id
+                    or (named_command and item.named_command
+                        and item.named_command:lower() == named_command) then
+                    rank = 1
+                elseif raw_query == item.name_lower then
+                    rank = 2
+                elseif BrowserSearchTokensMatch(GetBrowserActionSearchText(item), query) then
+                    rank = 4
+                    -- A single letter can hit most of the inventory.
+                    if rank_titles then
+                        local title, title_with_author = GetBrowserActionSearchTitle(item, query)
+                        if query == title or query == title_with_author then
+                            rank = 2
+                        elseif title and BrowserSearchTokensMatch(title, query, true) then
+                            rank = 3
+                        end
+                    end
+                end
+            end
+            if not has_query or rank then
+                base_results[#base_results + 1] = item
+                if presorted then
+                    local group = groups[rank or 1]
+                    local bucket = actions.favorites[item.key] and group.favorites
+                        or group.others
+                    bucket[#bucket + 1] = item
+                else
+                    ranks[item] = rank
+                end
             end
         end
     end
     local results
-    if (actions.sort_mode or "name_az") == "name_az"
-        and actions.inventory_name_sorted then
-        -- The inventory cache is persisted in name order. Stable filtering
-        -- therefore needs no O(n log n) sort on tab open; a pair of linear
-        -- passes retains the existing favorites-first result behavior.
-        results = favorite_results
-        for _, item in ipairs(normal_results) do
-            results[#results + 1] = item
+    if presorted then
+        -- Inventory order already breaks alphabetical ties within each rank.
+        results = {}
+        for _, group in ipairs(groups) do
+            for _, item in ipairs(group.favorites) do
+                results[#results + 1] = item
+            end
+            for _, item in ipairs(group.others) do
+                results[#results + 1] = item
+            end
         end
         actions.filtered_group_items = base_results
     else
         results = base_results
         table.sort(results, function(a, b)
-            return CompareBrowserActions(
-                a, b, actions.sort_mode or "name_az", true)
+            local ar, br = ranks[a], ranks[b]
+            if ar ~= br then return ar < br end
+            return CompareBrowserActions(a, b, sort_mode, true)
         end)
         actions.filtered_group_items = results
     end
