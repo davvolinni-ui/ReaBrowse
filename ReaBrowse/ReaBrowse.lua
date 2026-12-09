@@ -1,5 +1,5 @@
 -- @description ReaBrowse
--- @version 1.0.0-rc12
+-- @version 1.0.0-rc13
 -- @author davvolinni-ui
 -- @links
 --   Support https://forum.cockos.com/showthread.php?p=2958956#post2958956
@@ -9,8 +9,8 @@
 --   Requires Windows x64, REAPER 7.0 or newer, ReaImGui 0.9 or newer,
 --   and the SWS Extension for full arrange-view drag-and-drop support.
 -- @changelog
---   Added GUI scaling from 75% to 150% in 5-point increments under Settings > Appearance.
---   Scale changes apply immediately and are saved between launches.
+--   Fixed the first uncached folder open after the database worker shuts down from inactivity.
+--   Reduced ReaBrowse heartbeat writes from once a second to once every ten seconds.
 -- @metapackage
 -- @provides
 --   [win64 main] .
@@ -2809,7 +2809,7 @@ local function PublishWorkerOwnerHeartbeat()
         or not database.worker_owner_path then return end
     local now = r.time_precise()
     if database.worker_owner_last_write
-        and now - database.worker_owner_last_write < 1.0 then return end
+        and now - database.worker_owner_last_write < 10.0 then return end
     local file = io.open(database.worker_owner_path, "wb")
     if file then
         file:write(tostring(os.time()), "\n")
@@ -2988,8 +2988,10 @@ local function EnsureDatabaseWorkerStarted(target_path)
     -- cancellation can clear Lua's launch bookkeeping while the persistent
     -- worker remains healthy. Re-adopt that worker instead of deleting its
     -- readiness file and launching a duplicate that can only lose worker.lock.
+    local ready_missing = false
     if database.worker_ready_path then
-        local ready = io.open(database.worker_ready_path, "rb")
+        local ready, _, open_errno = io.open(database.worker_ready_path, "rb")
+        ready_missing = open_errno == 2 -- ENOENT, not a sharing violation.
         local ready_text = ready and (ready:read("*a") or "") or ""
         if ready then ready:close() end
         local heartbeat, protocol = ready_text:match("^(%d+)|(%d+)|")
@@ -3002,7 +3004,17 @@ local function EnsureDatabaseWorkerStarted(target_path)
             return true
         end
     end
-    if database.worker_started then return true end
+    if database.worker_started then
+        local launch_pending = database.worker_launch_at
+            and r.time_precise() - database.worker_launch_at < 2
+        -- A clean idle exit removes worker.ready after releasing worker.lock.
+        -- Recheck absence before relaunching, in case a heartbeat just landed.
+        if launch_pending or not ready_missing
+            or FileExists(database.worker_ready_path) then
+            return true
+        end
+        database.worker_started = false
+    end
     -- Publish ownership before launching. A fast worker can reach its first
     -- heartbeat check before the next deferred Lua frame.
     if database.worker_owner_path then
@@ -3045,7 +3057,8 @@ local function EnsureDatabaseWorkerStarted(target_path)
         return false
     end
     database.worker_started = true
-    database.worker_started_at = r.time_precise()
+    database.worker_launch_at = r.time_precise()
+    database.worker_started_at = database.worker_launch_at
     database.worker_unready_since = nil
     database.worker_status = "worker warm"
     return true
@@ -3762,6 +3775,7 @@ function InitializeMediaDatabase()
     database.worker_launcher_path = sidecar_dir .. "/ReaBrowse_Worker_"
         .. sidecar_token .. ".vbs"
     database.worker_started = reusable_worker_queue ~= nil
+    database.worker_launch_at = nil
     database.worker_active = false
     database.worker_restart_pending = false
     database.worker_restart_requested_at = 0
