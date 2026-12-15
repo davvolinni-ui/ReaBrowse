@@ -1,5 +1,5 @@
 -- @description ReaBrowse
--- @version 1.0.0-rc15
+-- @version 1.0.0-rc16
 -- @author davvolinni-ui
 -- @links
 --   Support https://forum.cockos.com/showthread.php?p=2958956#post2958956
@@ -9,8 +9,10 @@
 --   Requires Windows x64, REAPER 7.0 or newer, ReaImGui 0.9 or newer,
 --   and the SWS Extension for full arrange-view drag-and-drop support.
 -- @changelog
---   The next library update refreshes automatic tags and classifications for unchanged files.
---   Library scans reject new or changed files whose classification data is missing.
+--   Fixed Update Folder on Windows so newly discovered samples receive automatic tags and classifications.
+--   Failed imports keep the saved folder list visible and report the error in the REAPER console.
+--   Search installed font families and styles under Settings > Appearance and try multiple fonts without closing the picker.
+--   Favorite hearts and priority stars use a separate symbol font with improved alignment.
 -- @metapackage
 -- @provides
 --   [win64 main] .
@@ -7899,6 +7901,14 @@ function ProcessMediaDatabase()
                 sync.status =
                     "Scan changes could not be applied; current database unchanged."
                 sync.error = tostring(finish_error)
+                r.ShowConsoleMsg("ReaBrowse: " .. sync.status .. "\n"
+                    .. sync.error .. "\n")
+                local scan = state.library_scan
+                if scan.tree_replaced and scan.previous_folder_tree then
+                    state.folder_tree = scan.previous_folder_tree
+                end
+                scan.tree_replaced = false
+                scan.previous_folder_tree = nil
                 state.library_scan.scanning = false
                 state.library_scan.phase = nil
                 state.library_scan.browser_blocked = false
@@ -7907,11 +7917,8 @@ function ProcessMediaDatabase()
                 state.library_scan.roots = {}
                 state.library_scan.current = nil
                 state.library_scan.retain_file_nodes = nil
-                -- The scan tree may already have been published progressively.
-                -- Re-read the authoritative roots so a failed import cannot
-                -- leave Lua showing folders that SQLite rejected.
-                state.folder_tree = {}
-                state.open_folders = {}
+                -- The SQLite transaction rolled back. Keep the last saved
+                -- folder tree visible while reloading the authoritative roots.
                 state.canonical_browser.cache = {}
                 state.canonical_browser.cache_order = {}
                 ClearCanonicalTagCatalogCache()
@@ -7940,10 +7947,10 @@ function ProcessMediaDatabase()
                     "SELECT COALESCE(MAX(CASE WHEN key='folder_tag_counts_ready' "
                         .. "THEN value END),'0') FROM app_meta;")
                 database.folder_tag_counts_ready = tostring(facet_ready or "") == "1"
-                LoadCanonicalAccordionRoots()
                 database.write_pending_count = 0
                 database.write_pending_kind = nil
                 database.write_target_path = nil
+                LoadCanonicalAccordionRoots()
                 return
             elseif pending_kind == "canonical_user_data" then
                 local user_data = state.canonical_user_data
@@ -12266,6 +12273,19 @@ local function GetFavoriteRowMembership(node)
     return favorite, inherited
 end
 
+function DrawBrowserSymbol(x, top, bottom, color, glyph)
+    local symbols = state.symbol_font or state.star_font
+    local size = imgui.GetFontSize(ctx)
+    -- Segoe UI Symbol draws these shapes below the line box midpoint.
+    local baseline_shift = 0
+    if state.symbol_font then
+        baseline_shift = size * (glyph == MEDIA_PRIORITY_TAG_STAR and 0.27 or 0.26)
+    end
+    local y = math.floor((top + bottom - size) * 0.5 - baseline_shift + 0.5)
+    imgui.DrawList_AddTextEx(imgui.GetWindowDrawList(ctx), symbols, size,
+        math.floor(x + 0.5), y, color, glyph)
+end
+
 function GetFavoriteHeartAppearance(
     favorite, selected, hot, inherited)
     local accent = state.theme.use_custom and state.theme.colors.accent
@@ -12393,12 +12413,9 @@ function DrawFavoriteRowHeart(node, prepared_hot, row_key)
             or (not node.is_folder
                 and IsMediaFileRowHovered(node, row_key))
     end
-    local color = select(1, GetFavoriteHeartAppearance(
-        favorite, selected, row_hovered, inherited))
-    local glyph = (favorite or inherited) and "♥" or "♡"
-    glyph = (favorite or inherited) and "\xe2\x99\xa5" or "\xe2\x99\xa1"
-    imgui.DrawList_AddText(
-        imgui.GetWindowDrawList(ctx), heart_x, heart_y, color, glyph)
+    local color, glyph = GetFavoriteHeartAppearance(
+        favorite, selected, row_hovered, inherited)
+    DrawBrowserSymbol(heart_x, heart_y, row_max_y, color, glyph)
     local mouse_clicked = imgui.IsMouseClicked(ctx, 0)
     local popup_open = false
     if imgui.IsPopupOpen and imgui.PopupFlags_AnyPopup then
@@ -13181,6 +13198,11 @@ function RebuildFont()
     state.font_built_size = state.theme.font_size
 
     if old_font then pcall(imgui.Detach, ctx, old_font) end
+    -- A custom text face may lack the outline heart and priority star.
+    if state.symbol_font then pcall(imgui.Detach, ctx, state.symbol_font) end
+    local symbol_ok, symbols = pcall(imgui.CreateFont, "Segoe UI Symbol", font_size)
+    state.symbol_font = symbol_ok and symbols and pcall(imgui.Attach, ctx, symbols)
+        and symbols or nil
     local star_ok, star_font = pcall(imgui.CreateFont, "sans-serif", ScaledFontSize(state.theme.font_size + 7))
     if star_ok and star_font and pcall(imgui.Attach, ctx, star_font) then
         state.star_font = star_font
@@ -14966,10 +14988,13 @@ function ProcessWorkerLibraryDiscovery()
             StartLibraryFinalize()
             return
         end
+        -- Binary reads strip LF but retain the Windows worker's CR.
+        -- Only a clean zero can safely skip classification and tag generation.
         local kind, _, path, parent_path, name, file_size,
             modified_at, changed = line:match(
             "^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)"
                 .. "\t([^\t]*)\t([^\t]*)\t(.*)$")
+        changed = (changed == "0" or changed == "0\r") and "0" or "1"
         path = DecodeWorkerPayload(path)
         parent_path = DecodeWorkerPayload(parent_path)
         name = DecodeWorkerPayload(name)
@@ -19552,6 +19577,112 @@ function DrawAudioFileShortcutSettings()
     end
 end
 
+-- Read the OpenType full face name (name ID 4) so e.g. arialbi.ttf
+-- appears as Arial Bold Italic. Only read the directory and name table.
+function ReadFontFaceName(file)
+    local header = file:read(12)
+    if header:sub(1, 4) == "ttcf" then
+        file:seek("set", string.unpack(">I4", file:read(4)))
+        header = file:read(12)
+    end
+    local count = string.unpack(">I2", header, 5)
+    if count > 256 then return end
+    for _ = 1, count do
+        local record = file:read(16)
+        if record:sub(1, 4) == "name" then
+            local offset, size = string.unpack(">I4I4", record, 9)
+            if size > 1048576 then return end
+            file:seek("set", offset)
+            local data = file:read(size)
+            local names, strings = string.unpack(">I2I2", data, 3)
+            local fallback
+            for i = 0, names - 1 do
+                local platform, _, language, id, length, start =
+                    string.unpack(">I2I2I2I2I2I2", data, 7 + i * 12)
+                if id == 4 and (platform == 3 or platform == 0) and length > 0 then
+                    local chars = {}
+                    for pos = strings + start + 1, strings + start + length, 2 do
+                        local code = string.unpack(">I2", data, pos)
+                        if code >= 32 and (code < 0xd800 or code > 0xdfff) then
+                            chars[#chars + 1] = utf8.char(code)
+                        end
+                    end
+                    local name = table.concat(chars)
+                    if language == 0x409 then return name end
+                    fallback = fallback or name
+                end
+            end
+            return fallback
+        end
+    end
+end
+
+function DrawFontPicker()
+    if imgui.Button(ctx, "Browse fonts...") then
+        state.font_search = ""
+        imgui.OpenPopup(ctx, "Installed fonts")
+    end
+    if not imgui.BeginPopup(ctx, "Installed fonts") then return end
+    if not state.font_choices then
+        local choices = {}
+        local function collect(directory)
+            local index = 0
+            while true do
+                local filename = r.EnumerateFiles(directory, index)
+                if not filename then break end
+                index = index + 1
+                local ext = filename:lower():match("%.([^.]*)$")
+                if ext == "ttf" or ext == "otf" or ext == "ttc" then
+                    local path = directory .. "/" .. filename
+                    local file = io.open(path, "rb")
+                    if file then
+                        local ok, label = pcall(ReadFontFaceName, file)
+                        file:close()
+                        if ok and label and label ~= "" then
+                            choices[#choices + 1] = {label = label, path = path}
+                        end
+                    end
+                end
+            end
+        end
+        collect((os.getenv("WINDIR") or "C:\\Windows") .. "/Fonts")
+        local user = os.getenv("LOCALAPPDATA")
+        if user then collect(user .. "/Microsoft/Windows/Fonts") end
+        table.sort(choices, function(a, b) return a.label:lower() < b.label:lower() end)
+        state.font_choices = choices
+    end
+    if imgui.IsWindowAppearing(ctx) then imgui.SetKeyboardFocusHere(ctx) end
+    imgui.SetNextItemWidth(ctx, GUIPixels(320))
+    local edited, search = imgui.InputTextWithHint(ctx, "##face_search",
+        "Search family or style", state.font_search)
+    state.font_search = search
+    local selected
+    if imgui.BeginChild(ctx, "##font_faces", GUIPixels(320), GUIPixels(240)) then
+        if edited then imgui.SetScrollY(ctx, 0) end
+        local matches = 0
+        local keep_open = GetImGuiEnum("SelectableFlags_NoAutoClosePopups",
+            GetImGuiEnum("SelectableFlags_DontClosePopups", 1))
+        for _, face in ipairs(state.font_choices) do
+            if face.label:lower():find(search:lower(), 1, true) then
+                matches = matches + 1
+                if imgui.Selectable(ctx, face.label .. "##" .. face.path,
+                    state.theme.font_name == face.path, keep_open) then
+                    selected = face
+                end
+            end
+        end
+        if matches == 0 then imgui.TextDisabled(ctx, "No matching fonts") end
+    end
+    imgui.EndChild(ctx)
+    if selected then
+        state.theme.font_name = selected.path
+        state.font_name_input = selected.label
+        SaveSettings()
+    end
+    if imgui.Button(ctx, "Done##font_picker") then imgui.CloseCurrentPopup(ctx) end
+    imgui.EndPopup(ctx)
+end
+
 function DrawSettingsPopup()
     if not state.show_settings then return end
     -- A bounded, scrolling window prevents the accumulated settings from
@@ -20063,6 +20194,14 @@ function DrawSettingsPopup()
         imgui.SetNextItemWidth(ctx, GUIPixels(220))
         if state.font_name_input == nil then
             state.font_name_input = state.theme.font_name
+            if state.theme.font_name:find("[/\\]") then
+                local file = io.open(state.theme.font_name, "rb")
+                if file then
+                    local ok, label = pcall(ReadFontFaceName, file)
+                    file:close()
+                    if ok and label then state.font_name_input = label end
+                end
+            end
         end
         local fchanged, fname = imgui.InputTextWithHint(
             ctx, "Font Name", "e.g. sans-serif, Arial, Verdana",
@@ -20086,6 +20225,7 @@ function DrawSettingsPopup()
             end
         end
 
+        DrawFontPicker()
         imgui.Text(ctx, "Text size")
         imgui.SameLine(ctx)
         local displayed_font_size = state.pending_font_size
@@ -20140,6 +20280,7 @@ function DrawSettingsPopup()
             state.theme.colors.preview_bg    = 0x1A1A1AFF
             state.theme.colors.preview_grid  = 0x333333FF
             state.theme.font_name = "sans-serif"
+            state.font_name_input = nil
             state.theme.font_size = 14
             state.pending_font_size = nil
             SaveSettings()
@@ -20160,6 +20301,7 @@ function DrawSettingsPopup()
             state.theme.colors.preview_bg    = 0xE8E8E8FF
             state.theme.colors.preview_grid  = 0xCCCCCCFF
             state.theme.font_name = "sans-serif"
+            state.font_name_input = nil
             state.theme.font_size = 14
             state.pending_font_size = nil
             SaveSettings()
@@ -20680,10 +20822,7 @@ local function DrawMediaTagButton(
     if MEDIA_PRIORITY_TAGS[tag.name] then
         local min_x, min_y = imgui.GetItemRectMin(ctx)
         local _, max_y = imgui.GetItemRectMax(ctx)
-        local _, star_height = imgui.CalcTextSize(ctx, MEDIA_PRIORITY_TAG_STAR)
-        local star_y = min_y + ((max_y - min_y - star_height) * 0.5)
-        imgui.DrawList_AddText(imgui.GetWindowDrawList(ctx),
-            min_x + 4, star_y, MEDIA_PRIORITY_TAG_STAR_COLOR,
+        DrawBrowserSymbol(min_x + 4, min_y, max_y, MEDIA_PRIORITY_TAG_STAR_COLOR,
             MEDIA_PRIORITY_TAG_STAR)
     end
     if clicked then
@@ -27139,8 +27278,7 @@ function DrawFXItemRow(
     )
     local glyph_color, glyph = GetFavoriteHeartAppearance(
         is_favorite, selected, hovered, false)
-    imgui.DrawList_AddText(
-        imgui.GetWindowDrawList(ctx), heart_x, min_y, glyph_color, glyph)
+    DrawBrowserSymbol(heart_x, min_y, max_y, glyph_color, glyph)
     local heart_clicked = heart_hovered and imgui.IsMouseClicked(ctx, 0)
     -- Use the same interaction snapshot as Media Favorites. In particular,
     -- keep the row active after the click so a TreeNode cannot swallow the
@@ -29844,8 +29982,7 @@ function DrawActionBrowserRow(
         and mouse_y >= min_y and mouse_y <= max_y))
     local glyph_color, glyph = GetFavoriteHeartAppearance(
         favorite, selected, hovered, false)
-    imgui.DrawList_AddText(
-        imgui.GetWindowDrawList(ctx), heart_x, min_y, glyph_color, glyph)
+    DrawBrowserSymbol(heart_x, min_y, max_y, glyph_color, glyph)
     local interaction = CaptureBrowserRowInteraction()
     if heart_hovered and imgui.IsMouseClicked(ctx, 0) then
         local target_items = selected
