@@ -1,5 +1,5 @@
 -- @description ReaBrowse
--- @version 1.0.0-rc14
+-- @version 1.0.0-rc15
 -- @author davvolinni-ui
 -- @links
 --   Support https://forum.cockos.com/showthread.php?p=2958956#post2958956
@@ -9,10 +9,8 @@
 --   Requires Windows x64, REAPER 7.0 or newer, ReaImGui 0.9 or newer,
 --   and the SWS Extension for full arrange-view drag-and-drop support.
 -- @changelog
---   FX search ranks exact plug-in names first, then name matches, then metadata. Proq and proq4 find Pro-Q, and install folder names no longer inflate results.
---   Actions and scripts rank exact titles and command IDs first, then title words, then author and section matches.
---   Configure double-click, middle-click, and Enter independently for audio files. RS5K can load into an open instance or create a new track, like Cartridge.
---   Includes the rc13 worker idle recovery fix and 10-second owner heartbeat.
+--   The next library update refreshes automatic tags and classifications for unchanged files.
+--   Library scans reject new or changed files whose classification data is missing.
 -- @metapackage
 -- @provides
 --   [win64 main] .
@@ -934,7 +932,8 @@ end
 -- Lightweight scan-time vocabulary. This intentionally recognizes useful
 -- musical concepts instead of turning every filename word into a database tag.
 -- Specific terms precede broad terms so the eight-tag cap keeps useful detail.
-AUTO_TAG_VERSION = 13
+-- Reprocess existing files once to repair scans that committed without metadata.
+AUTO_TAG_VERSION = 14
 
 -- High-confidence glossary relationships. These are intentionally separate
 -- from lexical aliases: a file can be a hi-hat even when none of its nearby
@@ -14228,6 +14227,15 @@ StartCanonicalScanImport = function()
         "scan_new_paths;\n",
         "INSERT OR IGNORE INTO scan_changed_paths SELECT path_norm FROM ",
         "scan_delta WHERE kind='F' AND changed=1;\n",
+        -- An empty tag list is valid, but every new or changed file must
+        -- carry an explicit classification, including legitimate Other files.
+        "CREATE TEMP TABLE scan_metadata_guard(valid INTEGER ",
+        "CONSTRAINT scan_file_missing_classification CHECK(valid=1));\n",
+        "INSERT OR ROLLBACK INTO scan_metadata_guard SELECT 0 ",
+        "FROM scan_changed_paths JOIN scan_delta USING(path_norm) ",
+        "WHERE scan_delta.kind='F' AND (classification IS NULL OR ",
+        "classification NOT IN('loop','one-shot','midi','other') OR ",
+        "COALESCE(classification_source,'')='') LIMIT 1;\n",
         "INSERT INTO files(canonical_path,canonical_path_norm,name,extension,",
         "media_type,file_size,modified_at,classification,automatic_classification,",
         "classification_source,classification_confidence,",
